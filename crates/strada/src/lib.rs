@@ -13,6 +13,7 @@ pub mod aperture;
 pub mod bow;
 pub mod circle;
 pub mod compose;
+pub mod curve;
 pub mod director;
 pub mod ear;
 pub mod finale;

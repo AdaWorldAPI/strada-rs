@@ -18,6 +18,7 @@
 //! Minting one means changing [`CONCEPT`].
 
 use crate::bow::Muscle;
+use crate::curve::{Curve, speed_from, speed_to};
 use crate::ear::{Cochlea, PLACES, rates};
 use crate::harmony::Section;
 use crate::helix;
@@ -98,8 +99,14 @@ const WHY: usize = 28;
 const PASSES: usize = 31;
 /// Row 0 reads its facets its own way, so they have their own numbers.
 const RECIPE: usize = FACETS + 1;
-/// Version of this carving. A reader that does not know it refuses.
-pub const SCHEMA: u8 = 1;
+/// Line and loudness kept as motion and not as means of parts, see [`crate::curve`].
+/// The places in the row are the same, so a reader has to look at the classid.
+const MOTION: [usize; 2] = [FACETS + 2, FACETS + 3];
+/// The slowest motion that is not rest, in semitones and in dB a look.
+const LEAST: [f64; 2] = [1.0 / 1024.0, 1.0 / 256.0];
+/// Version of this carving. A reader that does not know it refuses; the first, without
+/// motion, is still read.
+pub const SCHEMA: u8 = 2;
 /// The instrument: the first bytes of the pinned revision of ndarray.
 const INSTRUMENT: [u8; 4] = [0x0c, 0x1a, 0x04, 0x90];
 
@@ -114,7 +121,7 @@ pub fn check(rows: &[NodeRow]) -> Result<(), &'static str> {
         return Err("These are not notes of Strada.");
     }
     let recipe = facet(first, MEMORY).map(|f| (f.facet_classid, f.payload()[0]));
-    if recipe != Some((classid(RECIPE), SCHEMA)) {
+    if !recipe.is_some_and(|(id, v)| id == classid(RECIPE) && (1..=SCHEMA).contains(&v)) {
         return Err("It was written by another version of Strada.");
     }
     let mut end = 0;
@@ -199,12 +206,14 @@ pub fn standing(row: &NodeRow) -> Option<Standing> {
 
 /// A note as it is kept, in the units of the line.
 pub(crate) struct Kept {
-    /// MIDI numbers of six parts.
-    pub line: [f64; 6],
-    /// dB of twelve parts.
-    pub level: [f64; 12],
+    /// Looks it had.
+    pub looks: usize,
+    /// MIDI numbers.
+    pub line: Curve,
+    /// dB.
+    pub level: Curve,
     /// 0..1 of twelve parts.
-    pub bright: [f64; 12],
+    pub bright: Curve,
     /// Hz, cents and turns; `None` if the note was too short to tell.
     pub vibrato: Option<[f64; 3]>,
     /// The bow is set here.
@@ -231,13 +240,74 @@ pub(crate) fn spoken(row: &NodeRow, line: [f64; 6], level: [f64; 12], vibrato: O
 
 pub(crate) fn kept(row: &NodeRow, number: usize) -> Option<Kept> {
     let bytes = |f: usize| facet(row, f).map(FacetCascade::payload);
-    let line = facet(row, LINE)?.tiers.map(|t| f64::from(t.as_u16()) / 256.0);
-    let level = bytes(LINE + 1)?.map(|b| (f64::from(b) - 255.0) / 2.5);
-    let bright = bytes(LINE + 2)?.map(|b| f64::from(b) / 255.0);
+    let [from, end] = span(row)?;
+    let looks = end - from;
+    let quiet = |b: u8| (f64::from(b) - 255.0) / 2.5;
+    let f = facet(row, LINE)?;
+    let line = if f.facet_classid == classid(MOTION[0]) {
+        let b = f.payload();
+        motion(looks, LEAST[0], &b[6..9], &b[9..11], |i| {
+            f64::from(u16::from_le_bytes([b[2 * i], b[2 * i + 1]])) / 256.0
+        })
+    } else {
+        Curve::Steps(f.tiers.map(|t| f64::from(t.as_u16()) / 256.0).to_vec())
+    };
+    let f = facet(row, LINE + 1)?;
+    let b = f.payload();
+    let level = if f.facet_classid == classid(MOTION[1]) {
+        motion(looks, LEAST[1], &b[4..8], &b[8..12], |i| quiet(b[i]))
+    } else {
+        Curve::Steps(b.map(quiet).to_vec())
+    };
+    let bright = Curve::Steps(bytes(LINE + 2)?.map(|b| f64::from(b) / 255.0).to_vec());
     let vibrato = bytes(VIBRATO).map(|b| [f64::from(b[0]) / 20.0, f64::from(b[1]) / 2.0, f64::from(b[2]) / 256.0]);
     let memory = bytes(MEMORY)
         .map_or([0.0; 3], |b| [f64::from(b[0]) - 128.0, (f64::from(b[1]) - 128.0) / 6.0, f64::from(b[2]) - 128.0]);
-    Some(Kept { line, level, bright, vibrato, stroke: edges(row)[4] == number, memory })
+    Some(Kept { looks, line, level, bright, vibrato, stroke: edges(row)[4] == number, memory })
+}
+
+/// Nodes of a motion as they lie in a facet: values, speeds, and the places of those in
+/// the middle in looks. Zero is no place: that is where the first one is.
+fn motion(looks: usize, least: f64, speeds: &[u8], between: &[u8], value: impl Fn(usize) -> f64) -> Curve {
+    let last = looks.saturating_sub(1) as f64;
+    let middle = between.as_chunks::<2>().0.iter().map(|b| f64::from(u16::from_le_bytes(*b)));
+    let places = core::iter::once(0.0).chain(middle).chain(core::iter::once(last));
+    let all = places.zip(speeds).enumerate().filter(|(i, (p, _))| *i == 0 || *p > 0.0);
+    Curve::Motion(all.map(|(i, (p, s))| [p, value(i), speed_from(*s, least)]).collect())
+}
+
+/// And there.
+fn moves(row: &mut NodeRow, which: usize, line: &[f64]) {
+    let nodes = [3, 4][which];
+    let Curve::Motion(all) = Curve::motion(line, nodes) else { return };
+    let (mut b, mut places) = ([0u8; 12], [[0u8; 2]; 2]);
+    // where the line is too short for all of them, those in front of the last are missing
+    for (k, [at, value, speed]) in all.iter().enumerate() {
+        let i = if k + 1 == all.len() && k > 0 { nodes - 1 } else { k };
+        if i > 0 && i + 1 < nodes {
+            places[i - 1] = (*at as u16).to_le_bytes();
+        }
+        let s = speed_to(*speed, LEAST[which]);
+        if which == 0 {
+            b[2 * i..2 * i + 2].copy_from_slice(&((value * 256.0).round().clamp(0.0, 65535.0) as u16).to_le_bytes());
+            b[6 + i] = s;
+        } else {
+            b[i] = loud(*value);
+            b[4 + i] = s;
+        }
+    }
+    if which == 0 {
+        b[9..11].copy_from_slice(&places[0]);
+    } else {
+        b[8..].copy_from_slice(places.as_flattened());
+    }
+    put(row, LINE + which, b);
+    name(row, LINE + which, classid(MOTION[which]));
+}
+
+/// Give a facet in the value part another classid.
+fn name(row: &mut NodeRow, facet: usize, id: u32) {
+    row.value[16 * (facet - 2)..][..4].copy_from_slice(&id.to_le_bytes());
 }
 
 fn classid(facet: usize) -> u32 {
@@ -328,13 +398,6 @@ fn line(all: &[f64], k: &Knot) -> [u8; 12] {
 
 fn slow_line(high: &[f64]) -> [u8; 12] {
     rails(parts::<6>(high, [0, high.len()]).map(|x| x.map_or(0, |m| (m * 256.0).round() as u16)))
-}
-
-/// A value between the middles of equal parts, `u` from 0 to 1.
-pub(crate) fn between(parts: &[f64], u: f64) -> f64 {
-    let x = (u * parts.len() as f64 - 0.5).clamp(0.0, (parts.len() - 1) as f64);
-    let i = (x as usize).min(parts.len().saturating_sub(2));
-    parts[i] + (x - i as f64) * (parts.get(i + 1).unwrap_or(&parts[i]) - parts[i])
 }
 
 /// A regular swing around a slow line: Hz, cents and turns at the beginning. `None` for
@@ -455,7 +518,16 @@ pub fn rows(p: &Passage) -> Vec<NodeRow> {
         let least = heights.iter().copied().min().unwrap_or(0);
         let most = heights.iter().copied().max().unwrap_or(0);
         put(&mut row, PITCH, rails([pitch, heights[0], heights[heights.len() - 1], least, most, 0]));
-        let mut high: Vec<f64> = hz[from..end].iter().map(|h| height(*h)).collect();
+        let high: Vec<f64> = hz[from..end].iter().map(|h| height(*h)).collect();
+        // a single wild look is no motion, and no vibrato
+        let mut high: Vec<f64> = (0..high.len())
+            .map(|t| {
+                let a = t.saturating_sub(1).min(high.len().saturating_sub(3));
+                let mut near = high[a..high.len().min(a + 3)].to_vec();
+                near.sort_by(f64::total_cmp);
+                if near.len() == 3 && (high[t] - near[1]).abs() > 1.0 { near[1] } else { high[t] }
+            })
+            .collect();
         if let Some([rate, depth, phase]) = vibrato(&high) {
             for (t, h) in high.iter_mut().enumerate() {
                 *h -= 0.01 * depth * (TAU * (phase + rate * t as f64 / 100.0)).sin();
@@ -466,8 +538,9 @@ pub fn rows(p: &Passage) -> Vec<NodeRow> {
             b[2] = (256.0 * phase) as u8;
             put(&mut row, VIBRATO, b);
         }
-        put(&mut row, LINE, slow_line(&high));
         contours(&mut row, LINE + 1, sung, k);
+        moves(&mut row, 0, &high);
+        moves(&mut row, 1, &of.iter().map(|s| f64::from(s.level)).collect::<Vec<_>>());
         put(&mut row, HELIX, intonation(pitch));
         put(&mut row, CERTAINTY, along(sung, k, |s| f64::from(s.clear), |x| share(0.5 * x)));
         let now = ((LEAD + 10 * from as u64 + 1) as f64 * Clock::Pal.hz() / 1000.0) as u64;
@@ -729,6 +802,17 @@ mod tests {
     }
 
     #[test]
+    fn one_wild_look_makes_neither_a_vibrato_nor_a_glide() {
+        let mut track = line(&[69.0, 76.0]);
+        // the last look of the first note is an octave off, as if it were the next one's
+        track.sung[29].hz = 880.0;
+        let rows = rows(&Passage::new(track));
+        assert_eq!(facet(&rows[1], VIBRATO).unwrap().payload()[1], 0);
+        let k = kept(&rows[1], 1).unwrap();
+        assert!(k.line.parts::<30>(k.looks).iter().all(|m| (m - 69.0).abs() < 0.05), "{:?}", k.line);
+    }
+
+    #[test]
     fn all_thirty_two_facets_are_there_once_it_was_heard_and_practised() {
         let p = Passage::new(line(&[69.0, 76.3, 72.0]));
         let mut coach = Coach::new(p);
@@ -746,7 +830,8 @@ mod tests {
             .collect();
         heard(row, &pcm);
         for (f, name) in NAMES.iter().enumerate().skip(1) {
-            assert_eq!(facet(row, f).map(|x| x.facet_classid), Some(0x1000 + f as u32), "{name}");
+            let id = if f == LINE || f == LINE + 1 { MOTION[f - LINE] } else { f };
+            assert_eq!(facet(row, f).map(|x| x.facet_classid), Some(0x1000 + id as u32), "{name}");
         }
         let p = facet(row, PARTIALS).unwrap().payload();
         assert!(p[0] == 255 && (236..244).contains(&p[2]) && p[1] < 120, "{p:?}");

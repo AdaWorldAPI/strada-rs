@@ -400,6 +400,32 @@ Tritones as votes for a key were tried, as a pair of fixed tones that only one k
 mode has. Home and mode were right 16 times of 22 instead of 15, but 70 % of the time
 instead of 72. Not kept.
 
+## Motion and not slices
+
+A note's pitch was six means and its loudness twelve. Now both are motion, as in myth,
+where a movement is predicted from place and speed and only what the prediction misses
+costs something: a few places with a value and a speed, a cubic between them, and the
+places where it would miss most. Mean error over the 98 longer notes of two old
+recordings, before packing into the row:
+
+| | bytes | pitch, all and typical note | bytes | loudness |
+|---|---|---|---|---|
+| means of equal parts | 12 | 69 and 4.3 cents | 12 | 1.09 and 0.71 dB |
+| three, four places evenly | 10 | 49 and 3.6 | 10 | 1.04 and 0.53 |
+| the same where they are needed | 10 | 6.7 and 2.2 | 10 | 0.88 and 0.42 |
+
+What a speed is written in matters as much. With sign, exponent and mantissa apart, the
+idea of CodecBF16 in one byte, nothing is lost against two bytes of BF16. Tanh, the way
+of Codec9 and Fisher's z, does as well for loudness and makes the pitch five times worse,
+because a slide is a thousand times faster than an intonation. Base17 and Helix keep one
+place on a template and were not tried for a line; the octave and the halftone were in
+the sixteen bits of a pitch already.
+
+Played from memory, rows against the line that was heard, the second recording: 95 % of
+the looks within 8.2 cents instead of 70.7, loudness 0.85 dB instead of 1.08. Part of
+that is a mistake the means had too: one wild look at the end of a note was taken for a
+vibrato of a semitone. Her own line and loudness are still means, and so is brightness.
+
 ## The way through the keys
 
 `harmony.rs` hears the whole recording and then reads every second from both sides. The
