@@ -25,7 +25,10 @@ h1 { margin: 0; font-size: clamp(54px, 11vw, 150px); line-height: .9; letter-spa
 #title div { display: flex; flex-wrap: wrap; gap: 10px; }
 #title .first { background: var(--ink); color: var(--night); border-color: var(--ink); }
 #bar { position: fixed; inset: auto 0 0; display: grid; gap: 10px; padding: 40px clamp(14px, 3vw, 36px) 16px; background: linear-gradient(transparent, rgb(7 10 18 / .8)); pointer-events: none; }
+#bar { max-height: 100dvh; overflow-y: auto; }
 #bar > * { pointer-events: auto; }
+#tabs, #menu { display: none; }
+.bare #bar { visibility: hidden; }
 #name { font-size: clamp(22px, 3vw, 34px); line-height: 1.1; pointer-events: none; }
 .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .row .push { margin-inline-start: auto; }
@@ -73,6 +76,29 @@ option { background: var(--night); }
   button { padding: 6px 12px; }
   #bar { padding-bottom: 10px; }
 }
+/* a small screen: the water above, one thing of the desk at a time, two buttons below */
+@media (max-width: 700px), (max-height: 520px) {
+  #bar { gap: 6px; padding-top: 12px; }
+  #desk { gap: 6px; padding: 8px 12px; }
+  #monitor { height: clamp(96px, 20vh, 170px); }
+  #how { flex-basis: 100%; order: 1; font-size: 13px; min-height: 2.5em; }
+  #tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+  #tabs button { padding: 6px 2px; font-size: 15px; }
+  #facetsBox, #bar[data-tab=facets] #how { display: none; }
+  #bar[data-tab=facets] #monitor { height: 110px; }
+  #lesson { min-height: 96px; align-content: start; }
+  #feelings { gap: 0 14px; }
+  #feelings .fader { flex: 1 1 40%; flex-direction: column; align-items: start; gap: 0; font-size: 14px; }
+  #bar[data-tab=mix] [data-in]:not([data-in=mix]), #bar[data-tab=practise] [data-in]:not([data-in=practise]),
+  #bar[data-tab=memory] [data-in]:not([data-in=memory]), #bar[data-tab=facets] [data-in]:not([data-in=facets]) { display: none; }
+  nav #menu { display: block; margin-inline-start: auto; }
+  nav:not(.open) > :not(#pause, #menu) { display: none; }
+  #bar:has(nav.open) #desk { display: none; }
+  nav.open { display: grid; grid-template-columns: 1fr 1fr; }
+  nav.open #pause { order: 1; }
+  nav.open #menu { order: 2; margin: 0; }
+  nav.open > .row { grid-column: 1 / -1; margin: 0; }
+}
 </style>
 <body data-mode="title">
 <canvas id="view" aria-label="Dark water. Two luminous openings send out waves that cross."></canvas>
@@ -89,20 +115,26 @@ option { background: var(--night); }
 </section>
 <input type="file" id="file" accept="audio/*,.noderows" hidden>
 
-<section id="bar" hidden>
+<section id="bar" data-tab="mix" hidden>
   <div id="name" aria-live="polite"></div>
   <div id="acts" hidden></div>
   <div id="desk" hidden>
     <canvas id="monitor" aria-label="Spectrum of the recording with the line that is followed, and the movement of Strada's bow"></canvas>
     <div class="row"><strong id="play"></strong><span id="how"></span><span id="where" class="push"></span></div>
     <input id="strip" type="range" min="0" max="1" step="0.1" value="0" aria-label="Place in the recording">
-    <div id="lesson" class="row" hidden>
+    <div id="tabs" role="group" aria-label="What the desk shows">
+      <button type="button" data-tab="mix">Mix</button>
+      <button type="button" data-tab="practise">Practise</button>
+      <button type="button" data-tab="memory">Memory</button>
+      <button type="button" data-tab="facets">Facets</button>
+    </div>
+    <div id="lesson" class="row" data-in="practise" hidden>
       <button type="button" id="practise">Practise these eight seconds</button>
       <span id="passes" aria-hidden="true"></span><span id="progress" aria-live="polite"></span>
       <label class="row"><input id="before" type="checkbox"> As before practice</label>
       <span id="figuresBox" class="row push" hidden>Figures that return <span id="figures" class="row"></span></span>
     </div>
-    <div id="feelings" class="row" hidden>
+    <div id="feelings" class="row" data-in="memory" hidden>
       <label class="fader">Softer <input type="range" min="0" max="100" value="0" data-feel></label>
       <label class="fader">More hesitant <input type="range" min="0" max="100" value="0" data-feel></label>
       <label class="fader">More longing <input type="range" min="0" max="100" value="0" data-feel></label>
@@ -110,14 +142,14 @@ option { background: var(--night); }
       <label class="fader">Vibrato like a rotor <input type="range" min="0" max="25" value="0" data-feel list="golden"> <output id="rotor">0</output></label>
       <datalist id="golden"><option value="9"></option><option value="11"></option></datalist>
     </div>
-    <div id="memory" class="row" hidden>
+    <div id="memory" class="row" data-in="memory" hidden>
       <button type="button" id="recall">Close the recording, play from memory</button>
       <button type="button" id="save">Save what she knows</button>
       <button type="button" id="carry">Starwake in this manner</button>
-      <label class="row push"><input id="showFacets" type="checkbox"> The note's facets</label>
+      <label class="row push" id="facetsBox"><input id="showFacets" type="checkbox"> The note's facets</label>
     </div>
-    <canvas id="facets" hidden aria-label="The thirty facets of the sounding note, twelve bytes each"></canvas>
-    <div id="decks" class="row">
+    <canvas id="facets" data-in="facets" hidden aria-label="The thirty facets of the sounding note, twelve bytes each"></canvas>
+    <div id="decks" class="row" data-in="mix">
       <label class="fader" id="fader">Recording <input id="fade" type="range" min="0" max="100" value="50" aria-label="From the recording to Strada"> Strada</label>
       <label class="row" id="splitter"><input id="split" type="checkbox"> Recording left, Strada right</label>
       <span class="row">Strada uses
@@ -137,6 +169,7 @@ option { background: var(--night); }
   </div>
   <nav class="row">
     <button type="button" id="pause">Pause</button>
+    <button type="button" id="menu" aria-expanded="false">Menu</button>
     <button type="button" data-go="circle">The circle</button>
     <button type="button" data-go="game">The game</button>
     <button type="button" data-go="comma">The comma</button>

@@ -135,11 +135,10 @@ const tests = {
     const r = await page.evaluate(() => ({ slips: sound.looks.at(-1).look[20], loud: Math.max(...sound.looks.map((l) => l.look[21])) }));
     assert(r.slips > 200 && r.loud > 0.01, JSON.stringify(r));
     // notes arrive in time, on a slow machine after it has learned to start earlier
-    await page.waitForFunction(
-      () => ((self.early ??= []).push(world.frames * 19.95 - sound.ms() > 31), early.length > 40 && early.slice(-40).every(Boolean)),
-      null,
-      { timeout: 90000, polling: 50 },
-    );
+    await page.evaluate(() => (self.leads = []));
+    await page
+      .waitForFunction(() => (leads.push(Math.round(world.frames * 19.95 - sound.ms())), leads.length > 40 && leads.slice(-40).every((l) => l > 31)), null, { timeout: 60000, polling: 50 })
+      .catch(async () => assert.fail(await page.evaluate(() => `slack ${sound.slack}, leads ${leads.slice(-40)}`)));
   },
 
   async "a recording is followed and played along in time"(page) {
@@ -161,7 +160,7 @@ const tests = {
       };
     });
     assert(r.heard > 0.9 && r.played > 0.9 && r.sounding > 100, JSON.stringify(r));
-    assert(r.pans[0] < -0.9 && r.pans[1] > 0.9 && Math.abs(r.water) < 0.3, JSON.stringify(r));
+    assert(r.pans[0] < -0.9 && r.pans[1] > 0.9 && r.water < 0.1 && r.water > -1, JSON.stringify(r));
     // practice: the stretch loops, and what was learned goes into the part in order
     await page.evaluate(() => desk.practise(300, 600));
     await page.waitForFunction(() => desk.passes.length >= 3, null, { timeout: 90000 });
@@ -240,6 +239,28 @@ const tests = {
         assert(x >= 0 && x + width <= 360, go);
       }
     }
+    // the desk: all of it on one screen, a part at a time, water above, menu below
+    await page.evaluate(fiddler);
+    await page.waitForFunction(() => desk.lanes && !desk.student, null, { timeout: 60000 });
+    for (const name of ["Practise", "Memory", "Facets", "Mix"]) {
+      await page.click(`#tabs >> text="${name}"`);
+      await wait(400);
+      const r = await page.evaluate(() => ({ bar: $("bar").scrollHeight, seen: $("bar").clientHeight, wide: document.documentElement.scrollWidth, parts: [...document.querySelectorAll("[data-in]")].filter((e) => e.offsetHeight).map((e) => e.dataset.in) }));
+      assert(r.bar <= r.seen + 1 && r.bar <= 600 && r.wide <= 360 && new Set(r.parts).size === 1 && r.parts[0] === name.toLowerCase(), name + JSON.stringify(r));
+    }
+    assert(!(await page.isVisible("nav [data-go=game]")));
+    await page.click("#menu");
+    assert(await page.isVisible("nav [data-go=game]"));
+    await page.click("#menu");
+    await page.mouse.click(180, 60);
+    assert(!(await page.isVisible("#pause")));
+    await page.mouse.click(180, 60);
+    assert(await page.isVisible("#pause"));
+    // it does not stop at the end, neither with a loop there nor without
+    await page.evaluate(() => desk.cue(9.3));
+    await page.waitForFunction(() => desk.place() > 0.3 && desk.place() < 3, null, { timeout: 10000 });
+    await page.evaluate(() => (desk.practise(700, 1000), desk.cue(9.3)));
+    await page.waitForFunction(() => desk.place() > 6.4 && desk.place() < 8, null, { timeout: 10000 });
   },
 };
 

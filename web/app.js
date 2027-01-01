@@ -37,12 +37,14 @@ try {
 function enter(next) {
   mode = next;
   document.body.dataset.mode = mode;
+  document.body.classList.remove("bare");
   show("title", false);
   show("bar", true);
   show("gameBar", mode === "game");
   show("acts", mode === "circle");
   for (const b of document.querySelectorAll("nav [data-go]")) b.setAttribute("aria-pressed", b.dataset.go === mode);
   show("desk", mode === "music");
+  if (mode === "music") show("lab", false);
   $("mine").setAttribute("aria-pressed", mode === "music");
   $("pause").textContent = "Pause";
 }
@@ -81,8 +83,8 @@ let goal = null,
 function fly() {
   let guard = 0;
   // the hand needs its bytes 30 ms early; whoever comes close to that starts earlier
-  if (world.frames > 20 && world.frames * 20 * 0.99755 < sound.horizon() - 1000 * sound.slack - 40) sound.slack = Math.min(0.2, sound.slack + 0.01);
-  while (sound.looks.length && world.frames * 20 * 0.99755 < sound.horizon() && guard++ < 12) {
+  if (world.frames > 20 && world.frames * 20 * 0.99755 < sound.horizon() - 1000 * sound.slack - 40) sound.slack = Math.min(0.5, sound.slack + Math.max(0.01, 0.1 * sound.slack));
+  while (sound.looks.length && world.frames * 20 * 0.99755 < sound.horizon() && guard++ < 30) {
     let joy = 0;
     for (const k of keys) joy |= KEY[k] || 0;
     if (goal) {
@@ -155,13 +157,30 @@ function lesson() {
   $("figures").innerHTML = (figures || []).map(([a, b]) => `<button type="button" data-from="${a}" data-to="${b}">${Math.floor(a / 6000)}:${String(Math.floor((a / 100) % 60)).padStart(2, "0")}</button>`).join("");
   show("figuresBox", !!figures?.length);
 }
+// on a small screen one part of the desk at a time, and a menu for everything else
+const small = matchMedia("(max-width: 700px), (max-height: 520px)");
+function tab(name) {
+  $("bar").dataset.tab = name;
+  for (const b of document.querySelectorAll("[data-tab]")) if (b !== $("bar")) b.setAttribute("aria-pressed", b.dataset.tab === name);
+}
+tab("mix");
+for (const b of document.querySelectorAll("#tabs button")) b.onclick = () => tab(b.dataset.tab);
+function menu(open) {
+  document.querySelector("nav").classList.toggle("open", open);
+  $("menu").setAttribute("aria-expanded", open);
+  $("menu").textContent = open ? "Close" : "Menu";
+}
+$("menu").onclick = () => menu($("menu").textContent === "Menu");
+document.querySelector("nav").addEventListener("click", (e) => e.target.closest("button") && !e.target.closest("#pause, #menu") && menu(false));
+// a tap on the water takes the desk away and brings it back
+$("view").addEventListener("click", () => document.body.classList.toggle("bare", mode === "music" && !document.body.classList.contains("bare")));
 let told = 0;
 function readings(time) {
   monitor.draw(desk);
   if (time - told < 120) return;
   told = time;
   lesson();
-  const facets = $("showFacets").checked && !!desk.rows;
+  const facets = (small.matches ? $("bar").dataset.tab === "facets" : $("showFacets").checked) && !!desk.rows;
   show("facets", facets);
   if (facets) (desk.facets ??= new Facets($("facets"), desk.w)).draw(desk.rows, Math.max(1, desk.rowAt(desk.place() * 100)));
   const clockOf = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;

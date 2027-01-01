@@ -26,6 +26,7 @@ class Desk {
     this.feeling = [0, 0, 0, 0, 0]; // soft, hesitant, longing, lingering, rotor
     this.blocks = new Map(); // what Strada sounded like, by 10 ms of the recording
     this.played = []; // [look, Hz meant, speed, force, contact, loudness, Hz heard]
+    setInterval(() => this.round(), 400); // also while nobody looks and nothing is drawn
     this.w = new WebAssembly.Instance(new WebAssembly.Module(sound.binary)).exports;
   }
   // ---- from memory: rows that were kept, and no recording at all
@@ -303,6 +304,7 @@ class Desk {
   fresh() {
     this.into = this.w.tune_in();
     this.blocks.clear();
+    this.newest = -1;
     this.played.length = 0;
     this.hop = 0;
     water?.reset();
@@ -372,6 +374,7 @@ class Desk {
   receive(at, look, left, right) {
     const k = Math.round((at - this.at) * 100);
     this.blocks.set(k, [left, right]);
+    this.newest = k;
     if (this.blocks.size > 300) this.blocks.delete(this.blocks.keys().next().value);
     this.played.push([k, look[16], look[17], look[18], look[19], look[21], look.at(-3)]);
     if (this.played.length > 1500) this.played.splice(0, 500);
@@ -387,9 +390,16 @@ class Desk {
     water?.overhear(this.at + this.hop * 0.01, this.look);
     this.hop++;
   }
+  // at the end of the stretch, or of the whole, it begins again: with what she has
+  // learned in the meantime
+  round() {
+    if (!this.tape || this.sound.ctx.state !== "running") return;
+    const all = this.tape.duration - 0.05;
+    if (this.place() >= (this.loop ? Math.min(this.loop[1] / 100 + 0.6, all) : all)) this.cue(this.loop ? this.loop[0] / 100 - 0.4 : 0);
+  }
   flow() {
     if (!this.tape) return;
-    if (this.loop && this.place() * 100 > this.loop[1] + 60) this.cue(this.loop[0] / 100 - 0.4);
+    this.round();
     const [l, r] = this.channels,
       [a, b] = this.share,
       left = new Float32Array(480),
@@ -397,8 +407,8 @@ class Desk {
     for (let n = 0; n < 80 && this.at + this.hop * 0.01 < this.sound.ctx.currentTime - 0.005; n++) {
       const o = this.hop * 480,
         hers = this.blocks.get(this.hop);
-      // her sound arrives a little late; wait for it, but not for ever
-      if (!hers && this.writes && this.at + this.hop * 0.01 > this.sound.ctx.currentTime - 0.15) return;
+      // her sound arrives late, on a slow machine very late; wait for it, but not for ever
+      if (!hers && this.writes && !(this.newest > this.hop) && this.at + this.hop * 0.01 > this.sound.ctx.currentTime - 0.8) return;
       if (o + 480 > this.tape.duration * 48000) return;
       for (let i = 0; i < 480; i++) {
         const x = hers ? b * hers[0][i] : 0,
@@ -426,17 +436,18 @@ class Facets {
   draw(rows, row) {
     const c = this.c,
       dpr = Math.min(devicePixelRatio || 1, 2),
-      columns = c.clientWidth > 560 ? 3 : c.clientWidth > 380 ? 2 : 1,
+      narrow = c.clientWidth < 560,
+      columns = narrow ? 2 : 3,
       each = Math.ceil(30 / columns),
-      step = 17 * dpr;
+      step = (narrow ? 15 : 17) * dpr;
     c.style.height = `${(each * step) / dpr}px`;
     const W = (c.width = c.clientWidth * dpr);
     c.height = each * step;
     const g = c.getContext("2d"),
       wide = W / columns,
-      label = 104 * dpr,
-      cell = (wide - label - 14 * dpr) / 12;
-    g.font = `${12 * dpr}px "Avenir Next", "Segoe UI", sans-serif`;
+      label = (narrow ? 92 : 104) * dpr,
+      cell = (wide - label - (narrow ? 8 : 14) * dpr) / 12;
+    g.font = `${(narrow ? 11 : 12) * dpr}px "Avenir Next", "Segoe UI", sans-serif`;
     g.textBaseline = "middle";
     for (let f = 2; f < 32; f++) {
       const i = f - 2,
