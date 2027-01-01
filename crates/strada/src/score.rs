@@ -1,0 +1,409 @@
+//! Scores for the band: a MIDI file put on the sequencer's page, and eight that are
+//! already there.
+//!
+//! The page has one key a line, so chords have to be dealt out. The highest tone goes to
+//! the first line, the lowest to the last, and whoever is free takes the others.
+
+use crate::band::{HOLD, LINES, Page, STEPS};
+
+/// A note of a file, in steps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Note {
+    /// Step where it begins.
+    pub from: usize,
+    /// Steps it lasts, at least one.
+    pub long: usize,
+    /// MIDI key.
+    pub key: u8,
+}
+
+/// What stands on the music stand.
+#[derive(Clone, Copy)]
+pub struct Score {
+    /// The notes.
+    pub page: Page,
+    /// Steps in use.
+    pub steps: usize,
+    /// Steps in a beat.
+    pub split: usize,
+    /// Beats a minute at the beginning.
+    pub tempo: f64,
+}
+
+struct Reader<'a>(&'a [u8]);
+
+impl Reader<'_> {
+    fn byte(&mut self) -> Option<u8> {
+        let (b, rest) = self.0.split_first()?;
+        self.0 = rest;
+        Some(*b)
+    }
+    fn skip(&mut self, n: usize) -> Option<&[u8]> {
+        let (a, b) = self.0.split_at_checked(n)?;
+        self.0 = b;
+        Some(a)
+    }
+    fn number(&mut self, bytes: usize) -> Option<usize> {
+        Some(self.skip(bytes)?.iter().fold(0, |n, b| n << 8 | usize::from(*b)))
+    }
+    /// Seven bits a byte, at most four of them.
+    fn length(&mut self) -> Option<usize> {
+        let mut n = 0;
+        for _ in 0..4 {
+            let b = self.byte()?;
+            n = n << 7 | usize::from(b & 0x7F);
+            if b < 0x80 {
+                return Some(n);
+            }
+        }
+        None
+    }
+}
+
+/// Notes of a file as `[track, begin, end, key]` in ticks.
+struct File {
+    beat: f64,
+    /// Microseconds a beat, where it is first told.
+    pace: f64,
+    notes: Vec<[usize; 4]>,
+}
+
+fn open(bytes: &[u8]) -> Option<File> {
+    let mut r = Reader(bytes);
+    if r.skip(4)? != b"MThd" {
+        return None;
+    }
+    let head = r.number(4)?;
+    let mut h = Reader(r.skip(head)?);
+    let (_, tracks, beat) = (h.number(2)?, h.number(2)?, h.number(2)?);
+    // frames instead of beats: not music anybody would bring
+    if beat == 0 || beat >= 0x8000 {
+        return None;
+    }
+    let (mut notes, mut pace) = (Vec::new(), None);
+    for track in 0..tracks {
+        let Some(name) = r.skip(4).map(|n| n == b"MTrk") else { break };
+        let long = r.number(4)?;
+        let long = long.min(r.0.len());
+        let mut t = Reader(r.skip(long)?);
+        if !name {
+            continue;
+        }
+        let (mut now, mut status) = (0, 0u8);
+        // begin of every key that is down, per channel
+        let mut down = [[None::<usize>; 128]; 16];
+        while let Some(wait) = t.length() {
+            now += wait;
+            let Some(&first) = t.0.first() else { break };
+            if first >= 0x80 {
+                status = first;
+                t.byte();
+            }
+            match status {
+                0xFF => {
+                    let Some(kind) = t.byte() else { break };
+                    let Some(n) = t.length() else { break };
+                    let Some(data) = t.skip(n) else { break };
+                    if let (0x51, [a, b, c]) = (kind, data) {
+                        pace.get_or_insert(f64::from(u32::from_be_bytes([0, *a, *b, *c])));
+                    }
+                }
+                0xF0 | 0xF7 => {
+                    if t.length().and_then(|n| t.skip(n).map(|_| ())).is_none() {
+                        break;
+                    }
+                }
+                0x80..=0xEF => {
+                    let Some(key) = t.byte() else { break };
+                    let value = if matches!(status >> 4, 0xC | 0xD) { Some(0) } else { t.byte() };
+                    let Some(value) = value else { break };
+                    let (kind, channel, key) = (status >> 4, usize::from(status & 15), usize::from(key & 127));
+                    // the tenth channel is a drum set
+                    if !matches!(kind, 8 | 9) || channel == 9 {
+                        continue;
+                    }
+                    if let Some(from) = down[channel][key].take() {
+                        notes.push([track, from, now, key]);
+                    }
+                    if kind == 9 && value > 0 {
+                        down[channel][key] = Some(now);
+                    }
+                }
+                _ => break,
+            }
+        }
+    }
+    notes.retain(|n| n[2] > n[1]);
+    Some(File { beat: beat as f64, pace: pace.unwrap_or(500_000.0), notes })
+}
+
+/// The notes of every track that has some, in steps of `split` a beat.
+pub fn tracks(bytes: &[u8], split: usize) -> Option<Vec<Vec<Note>>> {
+    let f = open(bytes)?;
+    let step = |t: usize| (t as f64 / f.beat * split as f64).round() as usize;
+    let of = |x: &[usize; 4]| Note { from: step(x[1]), long: (step(x[2]) - step(x[1])).max(1), key: x[3] as u8 };
+    Some(f.notes.chunk_by(|a, b| a[0] == b[0]).map(|t| t.iter().map(of).collect()).collect())
+}
+
+/// Steps in a beat that suit these beginnings best.
+fn split(f: &File) -> usize {
+    let miss = |n: usize| {
+        f.notes.iter().map(|x| x[1] as f64 / f.beat * n as f64).filter(|s| (s - s.round()).abs() > 0.06).count()
+    };
+    // the coarsest that misses hardly more than the finest does
+    let least = miss(12).min(miss(8)).min(miss(4));
+    [4, 8, 12].into_iter().find(|n| miss(*n) <= least + f.notes.len() / 50).unwrap_or(4)
+}
+
+/// Put a MIDI file on the page, as much of it as there is room for. `None` if it is none
+/// or has no notes.
+pub fn read(bytes: &[u8]) -> Option<Score> {
+    let f = open(bytes)?;
+    let n = split(&f);
+    let first = f.notes.iter().map(|x| x[1]).min()?;
+    // begin with the beat in which the first note lies
+    let first = (first as f64 / f.beat).floor();
+    let step = |t: usize| ((t as f64 / f.beat - first) * n as f64).round() as usize;
+    let notes: Vec<Note> = f
+        .notes
+        .iter()
+        .map(|x| Note { from: step(x[1]), long: (step(x[2]) - step(x[1])).max(1), key: x[3] as u8 })
+        .filter(|x| x.from < STEPS)
+        .collect();
+    Some(deal(notes, n, (60e6 / f.pace).clamp(30.0, 240.0)))
+}
+
+/// Deal notes out to the lines.
+pub fn deal(mut notes: Vec<Note>, split: usize, tempo: f64) -> Score {
+    for n in &mut notes {
+        // what nobody here can play goes into the next octave
+        while n.key < 24 {
+            n.key += 12;
+        }
+        while n.key > 96 {
+            n.key -= 12;
+        }
+        n.long = n.long.min(STEPS - n.from);
+    }
+    notes.sort_by_key(|n| (n.from, core::cmp::Reverse(n.key), core::cmp::Reverse(n.long)));
+    notes.dedup_by_key(|n| (n.from, n.key));
+    let mut page: Page = [[0; STEPS]; LINES];
+    // until when a line is busy, and with which key
+    let mut busy = [(0usize, 0u8); LINES];
+    const BASS: usize = LINES - 1;
+    for at in notes.chunk_by(|a, b| a.from == b.from) {
+        let from = at[0].from;
+        let sounding = |busy: &[(usize, u8); LINES]| {
+            let keys = busy.iter().filter(|b| b.0 > from).map(|b| b.1);
+            (keys.clone().min().unwrap_or(255), keys.max().unwrap_or(0))
+        };
+        let (low, high) = sounding(&busy);
+        for (i, n) in at.iter().enumerate() {
+            let line = if i == 0 && n.key >= high {
+                0
+            } else if i + 1 == at.len() && n.key <= low && n.key < 60 {
+                BASS
+            } else {
+                // somebody free, best one who was near this key before; else who is done first
+                let near = |v: &usize| {
+                    (
+                        busy[*v].0 > from,
+                        if busy[*v].0 > from { busy[*v].0 } else { usize::from(busy[*v].1.abs_diff(n.key)) },
+                    )
+                };
+                (1..BASS).min_by_key(near).unwrap_or(1)
+            };
+            page[line][from] = n.key;
+            page[line][from + 1..from + n.long].fill(HOLD);
+            // what was cut short does not come back
+            let after = from + n.long;
+            if busy[line].0 > after {
+                page[line][after..busy[line].0].fill(0);
+            }
+            busy[line] = (after, n.key);
+        }
+    }
+    let end = notes.iter().map(|n| n.from + n.long).max().unwrap_or(1);
+    // whole beats
+    Score { page, steps: end.next_multiple_of(split).min(STEPS), split, tempo }
+}
+
+/// A concert that is already there: how it is played, and its notes.
+pub struct Concert {
+    /// Who wrote what.
+    pub name: &'static str,
+    /// Beats a minute, and how many times faster at the end.
+    pub tempo: [f64; 2],
+    /// Levels of strings, flute, piano and organ.
+    pub levels: [f64; 4],
+    /// Which part of its notes each gives: 0 all, 1 the beginning, 2 the rest.
+    pub parts: [usize; 4],
+    /// Organ stops, and whether they are drawn on the way.
+    pub stops: (u16, bool),
+    /// From a parlour at 0 to a cathedral at 1.
+    pub room: f64,
+    /// Steps in a beat, then the lines one after another.
+    notes: &'static [u8],
+}
+
+impl Concert {
+    /// The notes of it.
+    pub fn score(&self) -> Score {
+        let (split, lines) = (usize::from(self.notes[0]), &self.notes[1..]);
+        let steps = lines.len() / LINES;
+        let mut page: Page = [[0; STEPS]; LINES];
+        for (line, from) in page.iter_mut().zip(lines.chunks_exact(steps)) {
+            line[..steps].copy_from_slice(from);
+        }
+        Score { page, steps, split, tempo: self.tempo[0] }
+    }
+}
+
+macro_rules! notes {
+    ($name:literal) => {
+        include_bytes!(concat!("../scores/", $name, ".page"))
+    };
+}
+
+/// The concerts. All are old enough to belong to everybody, and so do the editions, which
+/// are Mutopia's. `examples/bake.rs` made the pages from their MIDI files.
+pub const CONCERTS: [Concert; 8] = [
+    Concert {
+        name: "Bach: Brandenburg Concerto No. 2",
+        tempo: [92.0, 1.0],
+        levels: [0.0, 0.0, 0.0, 1.0],
+        parts: [0; 4],
+        stops: (0, true),
+        room: 0.85,
+        notes: notes!("brandenburg2"),
+    },
+    Concert {
+        name: "Bach: Toccata in D minor",
+        tempo: [58.0, 1.0],
+        levels: [0.0, 0.0, 0.0, 1.0],
+        parts: [0; 4],
+        stops: (0b1_1111_1111, false),
+        room: 1.0,
+        notes: notes!("toccata"),
+    },
+    Concert {
+        name: "Grieg: In the Hall of the Mountain King",
+        tempo: [112.0, 1.9],
+        levels: [0.55, 0.0, 0.85, 0.45],
+        parts: [0, 0, 0, 0],
+        stops: (0, true),
+        room: 0.45,
+        notes: notes!("king"),
+    },
+    Concert {
+        name: "Bach: Brandenburg Concerto No. 5",
+        tempo: [84.0, 1.0],
+        levels: [0.75, 0.9, 0.7, 0.0],
+        parts: [0; 4],
+        stops: (0b100, false),
+        room: 0.35,
+        notes: notes!("brandenburg5"),
+    },
+    Concert {
+        name: "Beethoven: Symphony No. 5",
+        tempo: [208.0, 1.0],
+        levels: [0.9, 0.35, 0.45, 0.55],
+        parts: [0; 4],
+        stops: (0b0_0010_1110, false),
+        room: 0.55,
+        notes: notes!("fifth"),
+    },
+    Concert {
+        name: "Mozart: Rondo alla Turca",
+        tempo: [126.0, 1.0],
+        levels: [0.0, 0.0, 1.0, 0.0],
+        parts: [0; 4],
+        stops: (0b100, false),
+        room: 0.2,
+        notes: notes!("turca"),
+    },
+    Concert {
+        name: "Bach: Concerto for two violins",
+        tempo: [88.0, 1.0],
+        levels: [1.0, 0.0, 0.3, 0.3],
+        parts: [0; 4],
+        stops: (0b1100, false),
+        room: 0.5,
+        notes: notes!("double"),
+    },
+    Concert {
+        name: "Bach: Prelude in C, for an instrument that does not exist",
+        tempo: [66.0, 1.0],
+        levels: [0.0, 0.5, 1.0, 0.8],
+        parts: [0, 2, 1, 2],
+        stops: (0b1100, false),
+        room: 0.8,
+        notes: notes!("prelude"),
+    },
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn file(events: &[u8]) -> Vec<u8> {
+        let mut f = b"MThd\0\0\0\x06\0\0\0\x01\0\x60MTrk".to_vec();
+        f.extend((events.len() as u32).to_be_bytes());
+        f.extend(events);
+        f
+    }
+
+    #[test]
+    fn a_file_comes_onto_the_page() {
+        // 120 beats a minute; C4 and E4 together for a beat, then G2 for half a beat, told
+        // with running status and with a silent "note on" as the end
+        let f = file(&[
+            0, 0xFF, 0x51, 3, 0x07, 0xA1, 0x20, 0, 0x90, 60, 90, 0, 64, 90, 0x60, 60, 0, 0, 0x80, 64, 0, 0, 0x90, 43,
+            80, 0x30, 43, 0, 0, 0xFF, 0x2F, 0,
+        ]);
+        let s = read(&f).unwrap();
+        assert_eq!((s.split, s.tempo, s.steps), (4, 120.0, 8));
+        // alone, a tone is the highest: the melody
+        assert_eq!(s.page[0][..7], [64, 1, 1, 1, 43, 1, 0]);
+        assert_eq!(s.page[1][..5], [60, 1, 1, 1, 0]);
+    }
+
+    #[test]
+    fn what_is_no_file_is_refused_and_a_broken_one_harms_nobody() {
+        assert!(read(b"").is_none() && read(b"RIFF1234").is_none() && read(&file(&[])).is_none());
+        let good = file(&[0, 0x90, 60, 90, 0x60, 60, 0, 0, 0x90, 99, 90, 0x83, 0x60, 99, 0]);
+        assert!(read(&good).is_some());
+        for n in 0..good.len() {
+            let _ = read(&good[..n]);
+            for v in [0x00, 0x7F, 0x80, 0xFF] {
+                let mut bad = good.clone();
+                bad[n] = v;
+                let _ = read(&bad);
+            }
+        }
+    }
+
+    #[test]
+    fn nobody_plays_two_keys_and_a_cut_note_stays_cut() {
+        let chord = |from, long, keys: &[u8]| keys.iter().map(|k| Note { from, long, key: *k }).collect::<Vec<_>>();
+        let mut all = chord(0, 8, &[36, 48, 55, 60, 64, 67, 72, 76, 79, 84]);
+        all.extend(chord(2, 2, &[88]));
+        let s = deal(all, 4, 100.0);
+        // 84 had the first line until 88 came, and does not come back after it
+        assert_eq!(s.page[0][..8], [84, 1, 88, 1, 0, 0, 0, 0]);
+        assert_eq!(s.page[LINES - 1][0], 36);
+    }
+
+    #[test]
+    fn every_concert_can_be_played() {
+        for c in &CONCERTS {
+            let s = c.score();
+            assert!(s.steps > 100 && s.steps <= STEPS && s.steps % s.split == 0, "{}", c.name);
+            let n = s.page.iter().flatten().filter(|k| **k > HOLD).count();
+            assert!(n > 200, "{} {n}", c.name);
+            assert!(s.page.iter().flatten().all(|k| *k <= HOLD || (24..=96).contains(k)), "{}", c.name);
+            // somebody has the melody and somebody the bass
+            assert!(s.page[0].iter().any(|k| *k > HOLD) && s.page[LINES - 1].iter().any(|k| *k > HOLD));
+        }
+    }
+}

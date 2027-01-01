@@ -1,8 +1,8 @@
 // Addresses of the actions, in the order of `strada::director::Action::ALL`.
 const DO = Object.fromEntries(
-  ["release", "levels", "body", "touch", "openings", "phase", "spread", "listener", "front", "hand", "handBack", "pluck", "knock", "turn", "sway", "room", "ear", "improvise"].map((n, i) => [n, i]),
+  ["release", "levels", "body", "touch", "openings", "phase", "spread", "listener", "front", "hand", "handBack", "pluck", "knock", "turn", "sway", "room", "ear", "improvise", "step", "player", "stops", "tempo", "span", "score"].map((n, i) => [n, i]),
 );
-const PIECE = { circle: 0, closed: 1, long: 2, comma: 3, unison: 4, live: 5, strings: 6, stringsClosed: 7, states: 8 };
+const PIECE = { circle: 0, closed: 1, long: 2, comma: 3, unison: 4, live: 5, strings: 6, stringsClosed: 7, states: 8, band: 64 };
 const ACTS = [0, 1100, 2200, 3200, 4550, 5500, 6100, 7300, 10848].map((f) => (f * 312 * 63) / 985.248);
 const ACT_NAMES = ["Remanence", "Contact", "Doppelspalt", "Ascent", "The unclosed circle", "Release", "Lark", "Concerto"];
 const STEPS = [3200, 3310, 3460, 3600, 3730, 3855, 3970, 4080, 4185, 4285, 4380, 4470, 4550].map((f) => (f * 312 * 63) / 985.248);
@@ -45,6 +45,8 @@ function enter(next) {
   show("gameBar", mode === "game");
   show("stateBar", mode === "state");
   show("acts", mode === "circle");
+  show("bandBar", mode === "band");
+  show("labButton", mode !== "band");
   for (const b of document.querySelectorAll("nav [data-go]")) b.setAttribute("aria-pressed", b.dataset.go === mode);
   show("desk", mode === "music");
   if (mode === "music") show("lab", false);
@@ -57,7 +59,7 @@ async function play(next, from = 0) {
   if (mode === "music") desk.leave();
   water?.reset();
   enter(next);
-  const piece = { circle: closed ? PIECE.closed : PIECE.circle, lab: PIECE.long, comma: value("strings") === "two" ? (closed ? PIECE.stringsClosed : PIECE.strings) : closed ? PIECE.unison : PIECE.comma, game: PIECE.live, state: PIECE.states + +$("state219").value - 1 }[mode];
+  const piece = { circle: closed ? PIECE.closed : PIECE.circle, lab: PIECE.long, comma: value("strings") === "two" ? (closed ? PIECE.stringsClosed : PIECE.strings) : closed ? PIECE.unison : PIECE.comma, game: PIECE.live, band: PIECE.band, state: PIECE.states + +$("state219").value - 1 }[mode];
   sound.start(piece, seed, from | 0);
   if (mode === "game") {
     world ??= new World();
@@ -65,9 +67,14 @@ async function play(next, from = 0) {
     levels();
     invent();
   }
+  if (mode === "band") {
+    band ??= new Band();
+    band.concert(+$("concert").value || 1);
+    band.turn(band.show);
+  }
   $("pause").textContent = "Pause";
   if (mode === "lab") show("lab", true);
-  $("name").textContent = { circle: "", lab: "Laboratory", comma: closed ? "Two tones, tempered" : "Two tones, a comma apart", game: "The machine that dreamed it was wood", state: STATES[$("state219").value - 1].name }[mode];
+  $("name").textContent = { circle: "", lab: "Laboratory", comma: closed ? "Two tones, tempered" : "Two tones, a comma apart", game: "The machine that dreamed it was wood", state: STATES[$("state219").value - 1].name, band: "The band" }[mode];
   controls();
 }
 
@@ -300,6 +307,7 @@ function picture(time) {
   let now = sound.heard();
   let look = (sound.looks.findLast((l) => l.at <= now) || sound.looks[0])?.look;
   hud(look);
+  if (mode === "band") band?.tick(look);
   if (!water || document.hidden) return;
   // give up resolution before giving up movement
   slow = slow * 0.95 + (took > 40 ? 0.05 : 0);
@@ -525,7 +533,7 @@ const value = (name) => document.querySelector(`input[name=${name}]:checked`)?.v
 const touched = new Set();
 // a new start has to hear about every control that was moved
 function controls() {
-  if (mode === "game" || mode === "music") return;
+  if (mode === "game" || mode === "music" || mode === "band") return;
   for (const k of new Set([...touched].map((k) => (k === "rosin" ? "body" : k)))) SEND[k]?.(value(k));
   if (listener) sound.act(DO.listener, ...listener, 0);
 }
@@ -602,7 +610,7 @@ $("replay").onclick = () => {
   const id = sound.id;
   (function next() {
     if (sound.id !== id) return;
-    while (i < deeds.length && deeds[i][0] <= sound.ms() + 40) sound.act(...deeds[i++].slice(1));
+    while (i < deeds.length && deeds[i][0] <= sound.ms() + 40) sound.repeat(deeds[i++]);
     if (i < deeds.length) setTimeout(next, 15);
   })();
 };
@@ -745,7 +753,7 @@ const awake = () => {
   document.body.classList.remove("idle");
   clearTimeout(idle);
   idle = setTimeout(() => {
-    if (!paused && mode !== "title" && mode !== "game" && (mode !== "music" || document.fullscreenElement) && $("lab").hidden && !document.activeElement?.matches("select, input")) document.body.classList.add("idle");
+    if (!paused && mode !== "title" && mode !== "game" && ((mode !== "music" && mode !== "band") || document.fullscreenElement) && $("lab").hidden && !document.activeElement?.matches("select, input")) document.body.classList.add("idle");
   }, 4000);
 };
 for (const e of ["pointermove", "pointerdown", "keydown"]) addEventListener(e, awake);
@@ -759,7 +767,7 @@ const at = (e) => {
   return [((e.clientX - b.left) / b.width) * 2 - 1, 1 - ((e.clientY - b.top) / b.height) * 2, b.width];
 };
 canvas.onpointerdown = (e) => {
-  if (mode === "title" || mode === "music" || (mode !== "game" && show0)) return;
+  if (mode === "title" || mode === "music" || mode === "band" || (mode !== "game" && show0)) return;
   canvas.setPointerCapture(e.pointerId);
   held = { x: e.clientX, t: e.timeStamp, v: 0 };
   move(e);

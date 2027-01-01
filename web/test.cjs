@@ -96,6 +96,41 @@ const tests = {
     assert(steps.every((s) => Math.abs(s - 0.01) < 1e-3), "looks are missing");
   },
 
+  async "the band plays what stands on its page"(page) {
+    await page.evaluate(() => play("band"));
+    const seen = () => page.evaluate(() => [...(sound.looks.at(-1)?.look.slice(8, 12) || [])]);
+    await page.waitForFunction(() => band.step > 3, null, { timeout: 20000 });
+    assert((await seen())[0] > 0, "silence");
+    assert.equal(await page.$eval("#concert", (s) => s.options.length), 10);
+    // the eye sees the page that is played
+    await page.click("#bandTabs [data-part=tracker]");
+    await page.waitForFunction(() => band.middle === band.step && band.step > 5, null, { timeout: 20000 });
+    // a tone typed into an empty page is heard, and the page goes round
+    await page.selectOption("#concert", "0");
+    await page.focus("#tracker");
+    for (const k of ["z", "Enter", "ArrowDown", "q"]) await page.keyboard.press(k);
+    assert.deepEqual(await page.evaluate(() => [...band.page().slice(0, 5)]), [60, 1, 0, 72, 0]);
+    await page.waitForFunction(() => Math.abs(sound.looks.at(-1).look[16] - 523.25) < 0.1, null, { timeout: 20000 });
+    // a file of one's own, and one that is none
+    const midi = (body) => ({ name: "mine.mid", mimeType: "audio/midi", buffer: Buffer.from([77, 84, 104, 100, 0, 0, 0, 6, 0, 0, 0, 1, 0, 96, 77, 84, 114, 107, 0, 0, 0, body.length, ...body]) });
+    await page.setInputFiles("#midi", midi([0, 0x90, 69, 90, 96, 69, 0, 0, 0x90, 45, 90, 96, 45, 0]));
+    await page.waitForFunction(() => band.page()[0] === 69);
+    await page.waitForFunction(() => Math.abs(sound.looks.at(-1).look[16] - 440) < 0.1, null, { timeout: 20000 });
+    await page.setInputFiles("#midi", { name: "no.mid", mimeType: "audio/midi", buffer: Buffer.from("RIFF") });
+    await page.waitForFunction(() => $("trouble").textContent.includes("no MIDI file") && !$("trouble").hidden);
+    // files and edits are part of the performance
+    const r = await page.evaluate(async () => {
+      await pause(true);
+      await new Promise((r) => setTimeout(r, 200));
+      const sum = async () => new Int16Array((await (await sound.again(() => {})).arrayBuffer()).slice(44)).reduce((h, v) => (Math.imul(h, 31) + v) | 0, 7);
+      const all = [await sum(), await sum()];
+      const at = sound.deeds.findIndex((d) => d[1] instanceof Uint8Array);
+      const [file] = sound.deeds.splice(at, 1);
+      return { all, without: await sum(), file: file[1].length };
+    });
+    assert(r.all[0] === r.all[1] && r.all[0] !== r.without && r.file > 30, JSON.stringify(r));
+  },
+
   async "the guest does not notice how it is shown"(page) {
     const result = await page.evaluate(() => {
       // one pilot for both machines: to the nearest prism, and the shield now and then
@@ -398,7 +433,7 @@ const tests = {
   },
   async "it fits a phone"(page) {
     await page.setViewportSize({ width: 360, height: 740 });
-    for (const go of ["circle", "game", "lab", "state"]) {
+    for (const go of ["circle", "game", "lab", "band", "state"]) {
       await page.evaluate((g) => document.querySelector(`[data-go=${g}]`).onclick(), go);
       await wait(250);
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), go);
