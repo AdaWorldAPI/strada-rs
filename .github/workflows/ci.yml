@@ -1,8 +1,5 @@
 name: ci
-on:
-  push:
-    branches: [main]
-  pull_request:
+on: push
 permissions:
   contents: read
 jobs:
@@ -21,7 +18,7 @@ jobs:
         with: { node-version: 22 }
       - run: pipx install --quiet uv && uv venv -q && uv pip install -q py65==1.2.0
       - run: .venv/bin/python web/build.py
-      - run: npm install --no-save playwright@1.56.1 && npx playwright install --with-deps chromium
+      - run: npm install --no-save playwright@1.63.0 && npx playwright install --with-deps chromium
       - run: node web/test.cjs
       - uses: actions/upload-artifact@v4
         with: { name: strada, path: dist/strada.html }

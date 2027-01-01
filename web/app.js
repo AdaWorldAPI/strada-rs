@@ -358,6 +358,8 @@ $("replay").onclick = () => {
     if (i < deeds.length) setTimeout(next, 15);
   })();
 };
+// inside somebody else's page a download goes nowhere
+$("wav").hidden = self !== top;
 $("wav").onclick = async () => {
   const b = $("wav");
   b.disabled = true;
