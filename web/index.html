@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Strada, the unclosed circle</title>
+<meta name="claude:search" content="A playable audiovisual instrument. A Commodore 64 sound chip turns into a physically modelled violin while dark water shows the sound field of its two openings. Watch a two-minute piece, bow the string by hand, walk through the interference, or fly an original C64 game that plays the violin.">
+<style>
+:root { color-scheme: dark; --ink: #f0e9dc; --soft: #b9b0a2; --gold: #e9b45c; --night: #070a12; --panel: rgb(10 14 24 / .88); --line: rgb(240 233 220 / .17); }
+* { box-sizing: border-box; min-width: 0; }
+html, body { height: 100%; }
+body { margin: 0; background: var(--night); color: var(--ink); font: 16px/1.45 "Avenir Next", "Segoe UI", "Helvetica Neue", sans-serif; overflow: hidden; }
+[hidden] { display: none !important; }
+#view { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; display: block; }
+h1, h2, #name { font-family: Didot, "Bodoni 72", "Bodoni MT", "Playfair Display", "Times New Roman", serif; font-weight: 400; }
+button, input, select { font: inherit; color: inherit; }
+button { min-height: 44px; padding: 8px 18px; border: 1px solid var(--line); background: rgb(7 10 18 / .55); border-radius: 2px; cursor: pointer; }
+button:hover { border-color: var(--gold); }
+button[aria-pressed=true] { border-color: var(--gold); color: var(--gold); }
+button:disabled { opacity: .6; cursor: progress; }
+:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+#title { position: fixed; inset: auto 0 0; padding: 0 clamp(20px, 6vw, 84px) clamp(28px, 8vh, 84px); display: grid; gap: 18px; pointer-events: none; background: linear-gradient(transparent, rgb(7 10 18 / .72) 45%); }
+#title > * { pointer-events: auto; }
+h1 { margin: 0; font-size: clamp(54px, 11vw, 150px); line-height: .9; letter-spacing: -.02em; }
+#title p { margin: 0; max-width: 46ch; color: var(--soft); font-size: 17px; }
+#title div { display: flex; flex-wrap: wrap; gap: 10px; }
+#title .first { background: var(--ink); color: var(--night); border-color: var(--ink); }
+#bar { position: fixed; inset: auto 0 0; display: grid; gap: 10px; padding: 40px clamp(14px, 3vw, 36px) 16px; background: linear-gradient(transparent, rgb(7 10 18 / .8)); pointer-events: none; }
+#bar { max-height: 100dvh; overflow-y: auto; }
+#bar > * { pointer-events: auto; }
+#tabs, #menu { display: none; }
+.bare #bar { visibility: hidden; }
+#name { font-size: clamp(22px, 3vw, 34px); line-height: 1.1; pointer-events: none; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.row .push { margin-inline-start: auto; }
+#acts { display: grid; grid-template-columns: 1100fr 1100fr 1000fr 1350fr 950fr 750fr; gap: 4px; }
+#acts button { min-height: 32px; padding: 0; border: 0; background: none; }
+#acts span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+#acts button::after { content: ""; display: block; height: 3px; background: linear-gradient(90deg, var(--gold) calc(var(--done, 0) * 100%), var(--line) 0); }
+#gameBar { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; }
+#gameBar label:not(.row) { display: flex; align-items: center; gap: 10px; flex: 1 1 260px; max-width: 460px; }
+#desk { display: grid; gap: 8px; padding: 12px; margin-inline: -12px; background: rgb(7 10 18 / .72); }
+#monitor { width: 100%; height: clamp(130px, 26vh, 260px); cursor: crosshair; }
+#play { font: 400 26px/1 Didot, "Bodoni 72", "Times New Roman", serif; min-width: 5.5ch; }
+#how, #where { font-variant-numeric: tabular-nums; color: var(--soft); font-size: 15px; }
+#facets { width: 100%; }
+#passes { display: flex; align-items: end; gap: 3px; height: 34px; }
+#passes i { width: 8px; background: rgb(240 233 220 / .35); }
+#passes .best { background: var(--gold); }
+#progress { color: var(--soft); font-size: 15px; }
+.fader { display: flex; align-items: center; gap: 10px; flex: 1 1 260px; max-width: 420px; }
+#trace { font: 13px ui-monospace, Menlo, Consolas, monospace; color: var(--soft); white-space: pre; overflow: hidden; }
+input[type=range] { accent-color: var(--gold); width: 100%; height: 28px; }
+input[type=radio], input[type=checkbox] { accent-color: var(--gold); width: 18px; height: 18px; margin: 0; }
+#lab { position: fixed; inset: 0 0 0 auto; width: min(370px, 100%); overflow-y: auto; background: var(--panel); border-inline-start: 1px solid var(--line); padding: 18px 20px 40px; }
+#lab h2 { font-size: 25px; margin: 0; }
+fieldset { border: 0; border-top: 1px solid var(--line); margin: 16px 0 0; padding: 12px 0 0; display: grid; gap: 8px; }
+legend { float: inline-start; width: 100%; padding: 0; margin-bottom: 4px; color: var(--gold); }
+fieldset p { margin: 0; color: var(--soft); font-size: 14px; }
+.pick { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.pick label { display: flex; gap: 7px; align-items: center; min-height: 32px; }
+.dial { display: grid; grid-template-columns: 7.5em 1fr 4.6em; gap: 8px; align-items: center; font-size: 15px; }
+.dial output { text-align: end; font-variant-numeric: tabular-nums; color: var(--soft); }
+dl { display: grid; grid-template-columns: 1fr auto; gap: 3px 12px; margin: 0; font-size: 15px; font-variant-numeric: tabular-nums; }
+dt { color: var(--soft); } dd { margin: 0; text-align: end; }
+#scope { width: 100%; height: 52px; }
+#seed { width: 7em; min-height: 40px; background: none; border: 1px solid var(--line); padding: 4px 8px; }
+select { min-height: 44px; padding: 6px 10px; background: rgb(7 10 18 / .55); border: 1px solid var(--line); border-radius: 2px; }
+option { background: var(--night); }
+#bar, #name { transition: opacity .6s; }
+.idle { cursor: none; }
+.idle #bar { opacity: 0; pointer-events: none; }
+.idle #bar > * { pointer-events: none; }
+#trouble { position: fixed; inset: 12px 12px auto; max-width: 620px; margin: auto; padding: 12px 16px; background: #3a1218; border: 1px solid #a5404e; }
+@media (max-width: 700px) {
+  #lab { inset: auto 0 0; width: 100%; max-height: 58vh; border: 0; border-top: 1px solid var(--line); }
+  button { padding: 6px 12px; }
+  #bar { padding-bottom: 10px; }
+}
+/* a small screen: the water above, one thing of the desk at a time, two buttons below */
+@media (max-width: 700px), (max-height: 520px) {
+  #bar { gap: 6px; padding-top: 12px; }
+  #desk { gap: 6px; padding: 8px 12px; }
+  #monitor { height: clamp(96px, 20vh, 170px); }
+  #how { flex-basis: 100%; order: 1; font-size: 13px; min-height: 2.5em; }
+  #tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+  #tabs button { padding: 6px 2px; font-size: 15px; }
+  #facetsBox, #bar[data-tab=facets] #how { display: none; }
+  #bar[data-tab=facets] #monitor { height: 110px; }
+  #lesson { min-height: 96px; align-content: start; }
+  #feelings { gap: 0 14px; }
+  #feelings .fader { flex: 1 1 40%; flex-direction: column; align-items: start; gap: 0; font-size: 14px; }
+  #bar[data-tab=mix] [data-in]:not([data-in=mix]), #bar[data-tab=practise] [data-in]:not([data-in=practise]),
+  #bar[data-tab=memory] [data-in]:not([data-in=memory]), #bar[data-tab=facets] [data-in]:not([data-in=facets]) { display: none; }
+  nav #menu { display: block; margin-inline-start: auto; }
+  nav:not(.open) > :not(#pause, #menu) { display: none; }
+  #bar:has(nav.open) #desk { display: none; }
+  nav.open { display: grid; grid-template-columns: 1fr 1fr; }
+  nav.open #pause { order: 1; }
+  nav.open #menu { order: 2; margin: 0; }
+  nav.open > .row { grid-column: 1 / -1; margin: 0; }
+}
+</style>
+<body data-mode="title">
+<canvas id="view" aria-label="Dark water. Two luminous openings send out waves that cross."></canvas>
+
+<section id="title">
+  <h1>Strada</h1>
+  <p>A sound chip from 1982 begins to feel the resistance of a bow. Everything you hear is computed while it plays. Headphones help.</p>
+  <div>
+    <button class="first" type="button" data-go="circle">Begin: The unclosed circle</button>
+    <button type="button" data-go="game">Play: The machine that dreamed it was wood</button>
+    <button type="button" data-file>Your own music</button>
+    <button type="button" data-go="lab">Laboratory</button>
+  </div>
+</section>
+<input type="file" id="file" accept="audio/*,.noderows" hidden>
+
+<section id="bar" data-tab="mix" hidden>
+  <div id="name" aria-live="polite"></div>
+  <div id="acts" hidden></div>
+  <div id="desk" hidden>
+    <canvas id="monitor" aria-label="Spectrum of the recording with the line that is followed, and the movement of Strada's bow"></canvas>
+    <div class="row"><strong id="play"></strong><span id="how"></span><span id="where" class="push"></span></div>
+    <input id="strip" type="range" min="0" max="1" step="0.1" value="0" aria-label="Place in the recording">
+    <div id="tabs" role="group" aria-label="What the desk shows">
+      <button type="button" data-tab="mix">Mix</button>
+      <button type="button" data-tab="practise">Practise</button>
+      <button type="button" data-tab="memory">Memory</button>
+      <button type="button" data-tab="facets">Facets</button>
+    </div>
+    <div id="lesson" class="row" data-in="practise" hidden>
+      <button type="button" id="practise">Practise these eight seconds</button>
+      <span id="passes" aria-hidden="true"></span><span id="progress" aria-live="polite"></span>
+      <label class="row"><input id="before" type="checkbox"> As before practice</label>
+      <span id="figuresBox" class="row push" hidden>Figures that return <span id="figures" class="row"></span></span>
+    </div>
+    <div id="feelings" class="row" data-in="memory" hidden>
+      <label class="row">As in the state <select id="feelState"></select></label>
+      <label class="fader">Softer <input type="range" min="0" max="100" value="0" data-feel></label>
+      <label class="fader">More hesitant <input type="range" min="0" max="100" value="0" data-feel></label>
+      <label class="fader">More longing <input type="range" min="0" max="100" value="0" data-feel></label>
+      <label class="fader">Lingering at the end <input type="range" min="0" max="100" value="0" data-feel></label>
+      <label class="fader">Vibrato like a rotor <input type="range" min="0" max="25" value="0" data-feel list="golden"> <output id="rotor">0</output></label>
+      <datalist id="golden"><option value="9"></option><option value="11"></option></datalist>
+    </div>
+    <div id="memory" class="row" data-in="memory" hidden>
+      <button type="button" id="recall">Close the recording, play from memory</button>
+      <button type="button" id="save">Save what she knows</button>
+      <button type="button" id="carry">Starwake in this manner</button>
+      <label class="row push" id="facetsBox"><input id="showFacets" type="checkbox"> The note's facets</label>
+    </div>
+    <canvas id="facets" data-in="facets" hidden aria-label="The thirty facets of the sounding note, twelve bytes each"></canvas>
+    <div id="decks" class="row" data-in="mix">
+      <label class="fader" id="fader">Recording <input id="fade" type="range" min="0" max="100" value="50" aria-label="From the recording to Strada"> Strada</label>
+      <label class="row" id="splitter"><input id="split" type="checkbox"> Recording left, Strada right</label>
+      <span class="row">Strada uses
+        <label class="row"><input type="radio" name="deck" value="bow" checked> Bow</label>
+        <label class="row"><input type="radio" name="deck" value="wood"> Wood</label>
+        <label class="row"><input type="radio" name="deck" value="chip"> Chip</label>
+      </span>
+      <button type="button" id="tab" class="push">Listen to a tab</button>
+    </div>
+  </div>
+  <div id="stateBar" class="row" hidden>
+    <label class="row">State <select id="state219"></select></label>
+    <button type="button" id="varied">Another line, the same harmony</button>
+  </div>
+  <div id="gameBar" hidden>
+    <label>Machine <input id="machine" type="range" min="0" max="100" value="0" aria-label="From the machine to the wood"> Wood</label>
+    <label class="row" id="inventBox"><input id="invent" type="checkbox" checked> The violins improvise</label>
+    <label class="row">in the state <select id="gameState"></select></label>
+    <span id="state"></span>
+    <button id="shield" type="button">Shield</button>
+    <button id="again" type="button" hidden>Fly again</button>
+    <span id="trace"></span>
+  </div>
+  <nav class="row">
+    <button type="button" id="pause">Pause</button>
+    <button type="button" id="menu" aria-expanded="false">Menu</button>
+    <button type="button" data-go="circle">The circle</button>
+    <button type="button" data-go="game">The game</button>
+    <button type="button" data-go="comma">The comma</button>
+    <button type="button" data-go="lab">Long notes</button>
+    <button type="button" data-go="state">States</button>
+    <button type="button" id="mine" data-file>Your own music</button>
+    <span class="row push"><label class="row">Water <select id="water"></select></label>
+    <label class="row"><input type="checkbox" id="auto"> Change by itself</label>
+    <button type="button" id="full">Full screen</button>
+    <button type="button" id="labButton">Controls</button></span>
+  </nav>
+</section>
+
+<aside id="lab" hidden aria-label="Laboratory">
+  <form id="labForm" onsubmit="return false">
+    <div class="row"><h2>Laboratory</h2><button id="labClose" type="button" class="push">Close</button></div>
+    <fieldset><legend>Who plays</legend>
+      <div class="pick">
+        <label><input type="radio" name="who" value="staged" checked> As staged</label>
+        <label><input type="radio" name="who" value="chip"> Chip</label>
+        <label><input type="radio" name="who" value="wood"> Chip in the wood</label>
+        <label><input type="radio" name="who" value="bow"> Bow</label>
+        <label><input type="radio" name="who" value="all"> Together</label>
+      </div>
+    </fieldset>
+    <fieldset><legend>Pointer on the water</legend>
+      <div class="pick">
+        <label><input type="radio" name="drag" value="walk" checked> Moves the listener</label>
+        <label><input type="radio" name="drag" value="bow"> Draws the bow</label>
+      </div>
+      <p>As a bow: across is the stroke, up is the pitch.</p>
+    </fieldset>
+    <fieldset><legend>Two openings</legend>
+      <div class="pick">
+        <label><input type="checkbox" id="openA" checked> Left open</label>
+        <label><input type="checkbox" id="openB" checked> Right open</label>
+        <label><input type="checkbox" id="scramble"> Scramble the phase</label>
+      </div>
+      <label class="dial">Phase <input type="range" id="phase" min="0" max="360" value="0"><output id="phaseOut" data-unit="°">0°</output></label>
+      <label class="dial">Distance <input type="range" id="spread" min="9" max="200" value="108"><output id="spreadOut" data-unit=" cm">108 cm</output></label>
+      <label class="dial">Wooden front <input type="range" id="front" min="0" max="100" value="35"><output id="frontOut" data-unit=" %">35 %</output></label>
+      <dl>
+        <dt>Fundamental at your ear</dt><dd id="with">–</dd>
+        <dt>Without interference</dt><dd id="without">–</dd>
+      </dl>
+      <p>On a violin the openings are 9 cm apart, too close to silence a low note.</p>
+    </fieldset>
+    <fieldset><legend>Bow</legend>
+      <label class="dial">Force <input type="range" id="force" min="0.3" max="3" step="0.05" value="1"><output id="forceOut" data-unit=" ×">1 ×</output></label>
+      <label class="dial">Speed <input type="range" id="speed" min="0.3" max="1.8" step="0.05" value="1"><output id="speedOut" data-unit=" ×">1 ×</output></label>
+      <label class="dial">From bridge <input type="range" id="contact" min="-6" max="5" step="0.5" value="0"><output id="contactOut" data-unit=" %">0 %</output></label>
+      <label class="dial">Rosin <input type="range" id="rosin" min="0" max="3" step="0.1" value="1"><output id="rosinOut" data-unit=" ×">1 ×</output></label>
+      <div class="pick"><label><input type="checkbox" id="sway" checked> Human unsteadiness</label></div>
+      <p>The player hears</p>
+      <div class="pick">
+        <label><input type="radio" name="ear" value="1" checked> Itself</label>
+        <label><input type="radio" name="ear" value="0"> Nothing</label>
+        <label><input type="radio" name="ear" value="2"> Somebody else</label>
+      </div>
+      <dl>
+        <dt>Pitch of the string</dt><dd id="pitch">–</dd>
+        <dt>Bow</dt><dd id="bowNow">–</dd>
+        <dt>Slips per period</dt><dd id="slips">–</dd>
+      </dl>
+    </fieldset>
+    <fieldset><legend>Wood and room</legend>
+      <div class="pick">
+        <label><input type="radio" name="body" value="0" checked> Golden, 131 resonances</label>
+        <label><input type="radio" name="body" value="60"> 60</label>
+        <label><input type="radio" name="body" value="30"> 30</label>
+        <label><input type="radio" name="body" value="12"> 12, a pupil's violin</label>
+        <label><input type="radio" name="body" value="1"> Earthy</label>
+        <label><input type="radio" name="body" value="2"> Locked</label>
+      </div>
+      <label class="dial">Room <input type="range" id="room" min="0" max="100" value="50"><output id="roomOut" data-unit=" %">50 %</output></label>
+    </fieldset>
+    <fieldset><legend>Twelve fifths</legend>
+      <div class="pick">
+        <label><input type="radio" name="fifths" value="open" checked> Pure, 3 Hz left over</label>
+        <label><input type="radio" name="fifths" value="closed"> Tempered, closed</label>
+      </div>
+      <div class="pick">
+        <label><input type="radio" name="strings" value="same" checked> The comma on two G strings</label>
+        <label><input type="radio" name="strings" value="two"> On an open D and a stopped G</label>
+      </div>
+      <canvas id="scope" width="660" height="104" aria-label="Loudness of the low notes over three seconds"></canvas>
+      <p>Loudness of the low notes over the last three seconds. Heard best in The comma and in act five of The circle.</p>
+    </fieldset>
+    <fieldset><legend>Picture</legend>
+      <div class="pick">
+        <label><input type="radio" name="look" value="staged" checked> As staged</label>
+        <label><input type="radio" name="look" value="0"> Old machine</label>
+        <label><input type="radio" name="look" value="1"> Water</label>
+      </div>
+    </fieldset>
+    <fieldset><legend>This take</legend>
+      <label class="row">Seed <input id="seed" type="number" min="0" max="999999" value="7"> <span>for the next start</span></label>
+      <div class="row">
+        <button type="button" id="replay">Play it again</button>
+        <button type="button" id="wav">Save take as WAV</button>
+        <button type="button" id="release">Reset everything</button>
+      </div>
+      <dl><dt>Time</dt><dd id="clock">–</dd></dl>
+    </fieldset>
+  </form>
+</aside>
+<p id="trouble" role="alert" hidden></p>
+<script>
+/* bundle */
+</script>
+</body>
+</html>

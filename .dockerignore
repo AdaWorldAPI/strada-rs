@@ -1,0 +1,7 @@
+target
+dist
+out
+node_modules
+.venv
+.git
+docs

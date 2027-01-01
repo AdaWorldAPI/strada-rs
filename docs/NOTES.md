@@ -1,0 +1,354 @@
+# Notes
+
+Measured means: printed by `cargo run --release -p strada-cli` or checked by a test.
+Nobody has judged the sound by ear yet.
+
+## References kept
+
+| reference | result |
+|---|---|
+| ndarray's approved study | `reference-ndarray-study.wav` is byte for byte the file that ndarray's own example writes at the pinned revision |
+| Starwake at `6a966fe` | rebuilt: 439 winning frames match py65, its instrument test passes, its eight phrases are rendered by its own `perform` |
+| the guest inside this page | 65 536 bytes equal to an untouched C64-rs machine in each of 700 frames, with both renderers reading it |
+
+## The bow reads registers
+
+Starwake plays the pitch found at each gate. Here the hand sees every write, so
+vibrato, slides and pulse width arrive as movement. Held notes from G3 to A5:
+
+* one slip per period (1.0 to 1.1 on most notes; the worst measured was 3.4, a loud
+  G3 pressed 15 % harder),
+* within 4 cents of the register word.
+
+Two things had to be learned. The chip's envelope overshoots, and an arm that
+follows it pulls too fast before the string has caught: 2 to 4 slips per period.
+Now a fast attack is anticipated and its peak is a third as high. And a turn of the
+bow inside a note needs the same preparation as a new note.
+
+The pressure law and the shape of a stroke come from ndarray's `Player`, which
+works on finished phrases only. This hand draws up to 1.1 m before it turns; a real
+bow has about 0.62 m.
+
+## Sawtooth and horsehair
+
+An ideal bowed string pushes the bridge with a sawtooth of height `Z v / β`, here
+0.91 N at 0.4 m/s. So a SID sawtooth can be given to the wood in newtons and compared.
+Partials of a held A4 against the first, in dB:
+
+| | 2 | 3 | 4 | 5 | 6 | 7 |
+|---|---|---|---|---|---|---|
+| chip | −6.0 | −9.6 | −12.1 | −14.1 | −15.7 | −17.0 |
+| chip in the wood | −8.9 | −16.4 | −6.8 | −16.3 | −22.6 | −20.2 |
+| bow | −14.2 | −33.2 | −12.7 | −29.9 | −39.2 | −27.3 |
+
+The body already decides which partials stand out: the fourth is strong in both. What
+the hair and the string's losses do is the difference between the last two rows.
+
+The body is linear. Crossfading the two outputs is therefore the same as crossfading
+the two forces at the bridge, except that the bowed string also feels the body move.
+
+## Two openings
+
+**What the engine knows.** The air in ndarray's violin is one signal. The far ear
+hears half of it 0.19 ms later. The openings share their source, and their separate
+fields here are rebuilt from it; they are not two observations. The copy of that air
+and of the open strings matches the original sample by sample (test).
+
+**What follows.** With the openings 1.08 m apart, twelve times wider than on a violin,
+and the listener 2 m away, level at the right ear against the middle:
+
+| place | 1st | 2nd | 3rd partial | `\|P1+P2\|²` says |
+|---|---|---|---|---|
+| half a wave aside | −21.5 | +0.1 | −20.3 | −21.5, +0.1, −20.3 |
+| same place, one closed | −7.2 | −6.7 | −6.0 | −7.2, −6.8, −6.0 |
+| middle, opposite phase | −14.9 | −8.6 | −4.5 | −14.9, −8.6, −4.5 |
+
+**A step to the side turns the note into its octave.** Odd partials vanish and even
+ones arrive in step. At the true 9 cm no low note can be silenced; the first silence
+needs more than about 1.9 kHz.
+
+The silence was missing at first. The open A string rings along at 440 Hz and filled
+it. In the laboratory "Wooden front" turns wood and open strings down together.
+
+With the phase scrambled the levels scatter by several dB around the sum without the
+cross term. The run is too short to call that agreement.
+
+## The comma
+
+| | registers | heard | depth |
+|---|---|---|---|
+| chip | 2.995 Hz | 2.995 Hz | 1.01 |
+| violins, steady hands | 2.995 Hz | 3.015 Hz | 1.02 |
+| violins, human hands | 2.995 Hz | 3.31 Hz | 0.71 |
+| tempered, steady | 0 | 1.7 Hz | 0.13 |
+| act V, everything | 2.995 Hz | 3.06 Hz | 0.87 |
+
+Measured before the players could hear themselves.
+
+A register step is 0.059 Hz, so 3.0015 becomes 2.995. Two people drift by a cent or
+two each. That moved the beat by a tenth in this take.
+
+A violin body hardly radiates 220 Hz; its lowest resonance is at 273 Hz. Much of the
+beating of two violins is therefore 6 Hz in the octave. In act V the chip's triangles
+carry the slow 3 Hz underneath.
+
+## Does hearing steady the hand?
+
+The ear is the causal cochlea of lance-graph's `musical-resonance-lab`, equal to it to
+1e-12. It compares with the intended phase, so that a vibrato is not an error. Judged by
+ndarray's ear in 100 ms windows, each row on fresh seeds; "wins" counts takes that are
+nearer to the written pitch than the same take played deaf.
+
+| unsteadiness | deaf | hearing itself | wins |
+|---|---|---|---|
+| none | 1.9 cents | 1.8 | 7 of 12 |
+| ordinary | 2.3 | 2.3 | 4 of 12 |
+| three times that | 5.0 | 3.9 | 11 of 12 |
+
+So it removes the mean error (−0.9 to 0.0 cents) and helps a truly unsteady hand. The
+ordinary one trembles no more than string and body do by themselves. Hearing another
+player instead is a disaster (40 cents), as it should be. On the eight seeds used while
+building it, the ordinary hand had won 8 of 8; that did not hold.
+
+The first version was worse than deafness: strong partials leaked into the places of
+weak ones and pulled everybody two cents flat. It now thinks in whole periods.
+
+Hair, rosin, force, contact and verve were tried by ear against ndarray's approved
+player, distance counted in that player's own scatter. The hand as it is: 0.95. Best
+found: 0.94, which is nothing. Half or one and a half times the rosin: 1.3 to 1.4. Force
+up or down by 15 to 50 %: 1.0 to 2.4. ndarray's own measure of a full tone was not used
+as the aim, because it counts all roughness as bad and would choose no rosin.
+
+## From a recording to the bow
+
+One minute is heard in a second. Where the truth is known, share of looks within 50
+cents: our own bow alone over 90 %; fast figures up to D7 over a soft chord 93 %, above
+1600 Hz 86 %; over a chord half as loud again as the violin 89 %, above 1600 Hz 67 %.
+
+Two old public recordings (Heifetz in the Chaconne, a Mendelssohn concerto with
+orchestra; not in this repository) were used for trying out. There is no score to check
+them against. The notes found belong to the right keys. Played live in the page, the
+bow's own sound follows the lifted line in 97 and 96 % of the looks without delay. That
+says that Strada plays what was lifted, not that it was lifted rightly.
+
+Pitch, time and loudness are in a recording. Strokes are guessed from dips. String,
+position, force and contact are what this hand would do. One voice is followed; double
+stops lose a note, and when the orchestra leads, the orchestra is followed.
+
+## Practice
+
+A passage is a graph: notes in order, arcs to where the same figure was before. In a
+pass she plays, hears herself with the ear that heard the recording, and corrects every
+note in pitch, loudness and start. What counts are takes with seeds she did not learn
+from. The best state is kept. Distance 1 is a quarter tone and 6 dB off all the time.
+
+| six seconds of | before | after six passes, best kept |
+|---|---|---|
+| Chaconne, 0:10 | 0.27 | 0.28 |
+| Chaconne, 0:24 | 0.48 | 0.26 |
+| Chaconne, 0:40 | 0.30 | 0.28 |
+| Mendelssohn, 0:04 | 0.30 | 0.29 |
+| Mendelssohn, 0:30 | 0.50 | 0.39 |
+
+These are means over eight seeds that took no part, neither in learning nor in choosing
+the best pass. What was far off comes closer; what was close already does not. After two
+to five passes it gets no better. Sharing what was learned between returns of a figure
+brought nothing. Nor did taking larger steps where a correction had proved itself (0.26,
+0.26, 0.28, 0.29 and 0.39 in the same order).
+The distance knows pitch and loudness; tone colour, vibrato and attack are not in it.
+
+## Two strings
+
+The comma on two equal strings beats in every partial. With the lower tone on an open
+string and the other one stopped on its neighbour, an open D against a fingered G,
+the partials differ: the bow then sits near a quarter of the shortened string, its 4th and
+8th partial are hardly excited, and those two stand still (1 to 4 % depth against 35 to
+45 %). An open string has no finger, so it has neither vibrato nor correction.
+`cargo run --release --example strings`.
+
+## How many resonances
+
+The idea to test: a master's violin differs from a pupil's by 30 to 80 resonance angles
+instead of 12. No record of that figure was found, so it stood as a hypothesis.
+`Body::Few(n)` keeps the strongest mode of each of n bands. With 12, 30, 60, 80 and 131
+modes the beating, the vibrato and the held tone did not differ. The loudness from note to
+note did: over two chromatic octaves it spreads 5.5, 4.9, 4.9, 4.3 and 3.8 dB. More
+resonances made the more even violin. One way of thinning, one run, nobody listened blind.
+
+The dull game was something else. It plays all 131 resonances, but its driver sends every
+note 0.2 s long, equally loud, without vibrato, with a gap of 0.04 s. `improvise.rs` binds
+and shades that line as it arrives and adds a second violin in the gaps. It has nothing
+learned; it knows only what was sent so far.
+
+## Musical states
+
+`qualia.rs` takes eleven of the 219 named states of lance-graph: coordinates from its
+table, motions, held tones and harmony from its musical file. `compose.rs` writes sixteen
+bars from one, in pure ratios. Where the archive names a mode and no chords, the
+progression is an interpretation. How a coordinate becomes bow and tempo is ours.
+
+Can the states be told apart by ear, the players' ear? The chip played each one, the bows
+then another melody of the same state, and the cochlea's pitch histories were compared:
+
+| | seed 7 | seed 21 | by chance |
+|---|---|---|---|
+| the same state | 6 of 11 | 7 of 11 | 1 |
+| the same mode | 9 of 11 | 8 of 11 | about 5, seven are Dorian |
+
+Recognised is not distinct. Against the scatter between chip and bow and between two
+melodies, 2 of 55 pairs of states are more than 3 σ apart and 15 more than 2 σ; the
+median is 1.5 σ. Grief and anger share one progression and are confused.
+`cargo run --release --example recognise 7`.
+
+Three facts about the archive itself:
+
+* **Fifths and brightness.** Over 43 states that name one mode, the mode's place on the
+  circle of fifths follows brightness with a rank correlation of 0.82. Partly circular:
+  one author gave both, and the axis is described as modal light.
+* **Families in words.** The stored Jina v3 fingerprints differ by 279 bits within a
+  family and 387 between families, 3.0 σ of the latter. Every label contains the
+  name of its family, which the fingerprint has seen. Against the 17 coordinates the
+  distances agree only weakly (rank correlation 0.20). Gromov-Wasserstein transport,
+  which gets no names, finds 2 of 219 states again, as by chance. The same method
+  recovers 55 % when noise of 0.1 is added to the coordinates, so the method works here.
+  It had 5 to 16 starts instead of the 100 the authors of GWTune recommend.
+* **It leans to the bright side.** 190 of 219 states have positive valence, 24 negative;
+  the mean is 0.28 and the lowest value -0.40. "Ending" is pleasant (0.40 to 0.55). For
+  death the archive asks for a single tone, a hard stop or silence, and no consolation.
+  None of these is among the eleven here.
+
+None of this says that a listener feels what a state is called. That needs listeners who
+do not know the names.
+
+## The graph
+
+Every note is one `NodeRow` of lance-graph: 512 bytes, key, edges and thirty facets of
+`classid(4) | 12`. `graph.rs` has the list. Row 0 is the recording. Edges lead to the
+notes before and after, to the same moment of a figure before and after, and to the
+beginning of the stroke. The key runs recording, figure, stroke, note, so a prefix finds
+every return of a moment.
+
+No concept was minted in OGAR for this. All classids have the default class on the left
+and a plain number on the right. That is a placeholder, one constant long.
+
+The three corrections of a note are `CausalEdge64` edges: intervention, P and O active,
+truth from the passes through the crate's own `revision`. The intonation is a residue in
+the six bytes of `helix`. That crate needs its own checkout of ndarray beside it, so the
+encoder was copied and is held to the original by 128 cases. Whether helix does more here
+than plain cents was not tested. Cents would be shorter.
+
+Rows are written and read in memory and as a file. Nothing goes through lance-graph's
+`persist_cycle` yet, and no lane uses Codec9.
+
+## From memory
+
+`recall.rs` plays from the rows alone. The same passages, the same four seeds, distance
+from the recording:
+
+| eight seconds of | from every look | from the rows |
+|---|---|---|
+| Chaconne, 0:24 | 0.47 | 0.49 |
+| Chaconne, 0:40 | 0.29 | 0.32 |
+| Mendelssohn, 0:04 | 0.37 | 0.39 |
+| Mendelssohn, 0:30 | 0.50 | 0.52 |
+
+Loudness is 1 dB off, pitch 8 to 44 cents; the large ones are leaps inside what was taken
+for one note. A whole row is no smaller than the looks it replaces: 18 KB against 16 KB
+for eight seconds. Playing needs eight of the 32 facets, which would be 4 KB.
+
+A vibrato of 3 cents at 220 Hz comes back with less than half a cent of error. A rail
+of semitone and 256th has steps of 0.4 cents everywhere; BF16 in Hz has steps of 8 there
+and loses it.
+
+"Softer", "more hesitant", "more longing" and "lingering" are decisions written down in
+`Feeling`. Nobody measured that they mean this.
+
+`performer.rs` takes the manner of one piece to another: vibrato, loudness through short
+and long notes, where strokes arrive, range. Read back from the other piece it is the
+same manner, and somebody who plays straight teaches no vibrato. Timing is not carried
+over, because without a score nobody can say what is rubato.
+
+## The rotor
+
+Vibrato can move like the corner of a Wankel rotor, `sin x + e sin 3x`. Up to e = 1/9 it
+turns twice a period, beyond that six times; φ⁻⁵ = 0.090 is the first golden power below.
+It is a control and not a finding. Recordings cannot answer yet whether violinists move
+like that: the lifter looks through a window of 85 ms, which leaves about a fifth of a
+movement at 16.5 Hz. With e = 0.09 and 15 cents that is 0.3 cents.
+
+The same window takes about an eighth off a vibrato of 5.5 Hz. The depths in the rows are
+what was heard, not corrected for it.
+
+## Angle and logarithm in eight bits each
+
+Tried on 400 pitches over 1000 looks of 10 ms. Turning by an angle of eight bits is exact
+only for the pitches that fit, one every 0.39 Hz. For the others the median error after
+ten seconds is 96 degrees, as good as no phase at all. With a step and a sum of sixteen
+bits it is 1.3 degrees, also when it is then read as eight. So eight bits are enough to
+keep a phase and not enough to turn it.
+
+## The picture
+
+The water is the sound field with its clock slowed: wavelengths stay `c / f`, waves
+run at 1.15 m/s instead of 343, and a point at distance `r` shows what left the source
+`r / 1.15` seconds ago. Interference depends on lengths, so it is the audible one.
+Real time is kept for loudness, beats and the edges of notes.
+
+Not acoustics: amplitude falls with the square root of the distance, exposure adapts
+to each player, high partials are drawn lower, the string's swing is enlarged. The
+corner on the string is the one that runs round a bowed string once per period, slowed.
+
+## The game
+
+The guest decides, the instrument interprets: prism, open string; mine, blow on the
+bridge; shield, one opening turning against the other; change of direction, change of
+bow; a mine nearby, bow towards the bridge; faster sky, other wood. None of it is
+written back. The browser does not lift code: the block graph is built there from rows
+that C64-rs lifted during the build.
+
+## Cost
+
+One thread of this 4-core cloud machine, WebAssembly with `simd128`:
+
+| | × real time |
+|---|---|
+| chip only | 15 |
+| one violin in the game | 6.4 |
+| three violins, wood, room | 3.2 |
+
+The instrument is 132 KiB of WebAssembly and uses 3 to 6 MiB of memory. Not measured:
+phones, real graphics cards, battery. Where an AudioWorklet is refused, a worker
+renders ahead, and its lead grows if it was late. A machine slower than real time
+will stutter; nothing thins out the ensemble for it yet.
+
+## Local smoothing
+
+Found, not read: reports that OpenAI published a proof with a Lean formalisation in
+October 2026, and an exposition, [arXiv 2611.30274](https://arxiv.org/abs/2611.30274).
+The original manuscript still has to be read. Nothing here uses the theorem or gains from
+it. The finite object that could be compared is already here: a sum of six waves per
+source with known travel times against a dense solution of the wave equation.
+
+## Not built
+
+**A neural picture.** Download sizes checked on 1 January 2027: NanoDiffuser 272 MB,
+SDXS DreamShaper 882 MB, DreamShaper 8 LCM INT8 1.03 GB, SD-Turbo Q8 1.61 GiB. No model
+was run. There was no graphics card to measure on, and software rendering would say
+nothing about memory or speed. The place for it is the distant picture, made well before
+it is needed: `compose()` in `web/app.js` already separates what happens from how it
+looks.
+
+Byte products in FP32: 2²⁴ holds 258 products of 255 × 255, so sums of up to 256 are
+exact as long as no scale is applied before the end.
+
+**A2UI.** The actions have its shape: an address, arguments, no handlers. The smallest
+missing connection is a class whose `ActionDef` ordinals are `Action::ALL` and whose
+fields are the eighteen numbers of a `Mix`. Then Ada can send one changed field, "the
+openings further apart", as a `NodeDelta` of a few bytes. Minting that class belongs to
+OGAR and was not done here.
+
+**A performer who learns.** `manner.rs` measures and imitates. Claims about practice need
+the controls of the performer-memory contract (EXO-667).
+
+Notation (MIDI, MusicXML) cannot be read yet; a recording can. Also open: PSID and RSID files, lifting arbitrary programs in the browser, double
+stops, measured bridge admittance of a real instrument.

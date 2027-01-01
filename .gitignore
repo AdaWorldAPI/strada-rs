@@ -1,0 +1,7 @@
+/target
+/dist
+/out
+__pycache__
+.venv
+Cargo.lock
+node_modules

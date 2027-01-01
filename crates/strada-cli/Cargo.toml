@@ -1,0 +1,17 @@
+[package]
+name = "strada-cli"
+description = "Renders the listening examples and measures them."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "strada"
+path = "src/main.rs"
+
+[dependencies]
+strada.workspace = true
+ndarray.workspace = true
+# The first working bridge, called as it is and not copied.
+starwake = { git = "https://github.com/AdaWorldAPI/C64-rs", rev = "6a966fe4824ca85a8e833851c3a4d9bf87b15195" }
