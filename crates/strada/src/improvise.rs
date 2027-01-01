@@ -2,14 +2,16 @@
 //!
 //! A game decides every note while it is played, so nothing can be learned before. Its
 //! notes are all as long and as loud as each other, and a bow has hardly begun when
-//! they end. Two players answer that, knowing only what has sounded so far and the 30
+//! they end. Three players answer that, knowing only what has sounded so far and the 30
 //! ms that every hand reads ahead:
 //!
 //! - the first plays the game's own notes, but binds them in groups of changing size
 //!   and lets their loudness follow the line;
 //! - the second plays what is not there: long tones, swelling, with a vibrato that
 //!   comes late, joined by quick runs. It takes its tones from what the game has played
-//!   lately and avoids what would clash with the bass or the melody.
+//!   lately and avoids what would clash with the bass or the melody;
+//! - the third plays the game's bass, two notes to a bow and without the chip's short
+//!   envelope.
 //!
 //! It can do so in one of the musical states of [`crate::qualia`]: then it knows the
 //! state's mode, moves as the state moves, holds what it holds, and closes only if it
@@ -31,7 +33,7 @@ const FORGET: f64 = 24.0;
 const LOW: i32 = 57;
 const HIGH: i32 = 84;
 
-/// Two players who phrase and invent.
+/// Three players who phrase and invent.
 #[derive(Clone, Debug)]
 pub struct Improviser {
     clock: Clock,
@@ -57,6 +59,8 @@ pub struct Improviser {
     length: u32,
     silent: u32,
     stroke: bool,
+    /// The bass: its word, whether it was open, ms since it closed, notes on this bow.
+    under: (u16, bool, u32, u32),
 }
 
 fn midi(hz: f64) -> f64 {
@@ -69,7 +73,7 @@ fn clash(a: i32, b: i32) -> f64 {
 }
 
 impl Improviser {
-    /// Two players with a character.
+    /// Three players with a character.
     pub fn new(clock: Clock, seed: u64) -> Self {
         Improviser {
             clock,
@@ -92,6 +96,7 @@ impl Improviser {
             length: 0,
             silent: 1000,
             stroke: false,
+            under: (0, false, 0, 0),
         }
     }
 
@@ -117,9 +122,9 @@ impl Improviser {
         of[((self.rng.uniform() * of.len() as f64) as usize).min(of.len() - 1)]
     }
 
-    /// Hear one more millisecond of the game's registers. Returns what the first and
-    /// the second player read instead, in the places of voice 0 and 1.
-    pub fn hear(&mut self, game: &Registers) -> [Registers; 2] {
+    /// Hear one more millisecond of the game's registers. Returns what the
+    /// three players read instead, each in the place of its voice.
+    pub fn hear(&mut self, game: &Registers) -> [Registers; 3] {
         self.ms += 1;
         let open = game.gate(0);
         let begins = open && (!self.open || game.word(0) != self.word);
@@ -146,7 +151,25 @@ impl Improviser {
             self.plan.clear();
             self.length = 0;
         }
-        [first, self.second(game)]
+        [first, self.second(game), self.third(game)]
+    }
+
+    /// The bass, bound in pairs.
+    fn third(&mut self, game: &Registers) -> Registers {
+        let (open, word) = (game.gate(2), game.word(2));
+        let (before, was, closed, notes) = self.under;
+        let begins = open && (!was || word != before);
+        let on = begins && closed < BIND && notes == 1;
+        let notes = if !begins { notes } else { u32::from(!on) };
+        let closed = if open { 0 } else { closed.saturating_add(1) };
+        self.under = (if open { word } else { before }, open, closed, notes);
+        let mut r = *game;
+        let holds = (open || closed < BIND && notes == 1) && !(begins && !on);
+        r.0[18] = 0x20 | u8::from(holds);
+        r.0[19] = 0x42;
+        r.0[20] = 0xF8;
+        r.0[24] = game.0[24] & 0xF0 | (7.0 * game.volume() / (13.0 / 15.0)).round().min(15.0) as u8;
+        r
     }
 
     /// The game begins a note.
@@ -346,7 +369,7 @@ mod tests {
         r
     }
 
-    fn listen(seed: u64) -> Vec<[Registers; 2]> {
+    fn listen(seed: u64) -> Vec<[Registers; 3]> {
         let mut two = Improviser::new(Clock::Pal, seed);
         (0..60_000).map(|ms| two.hear(&game(ms))).collect()
     }

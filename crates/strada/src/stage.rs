@@ -5,7 +5,7 @@
 //! else: the same writes, seed and actions give the same samples.
 
 use crate::aperture::{Air, SPACING, Scene, Slits, Sympathy};
-use crate::bow::{AHEAD, Bowing, OneString, Touch, flowing_force, string_weight};
+use crate::bow::{AHEAD, Bowing, OneString, Size, Touch, flowing_force, string_weight};
 use crate::ear::{Ear, Heard, Listens};
 use crate::improvise::Improviser;
 use crate::motion::{Limb, Rng};
@@ -52,7 +52,11 @@ impl Body {
     /// The instrument without its air, open strings and room: those are added here,
     /// where they can be taken apart.
     pub fn preset(self, rosin: f64) -> ViolinPreset {
-        let p = match self {
+        bare(self.whole(), rosin)
+    }
+
+    fn whole(self) -> ViolinPreset {
+        match self {
             Body::Golden => ViolinPreset::golden(),
             Body::Earthy => ViolinPreset::earthy(),
             Body::Locked => ViolinPreset { rotation: Rotation::Locked, ..ViolinPreset::golden() },
@@ -60,9 +64,13 @@ impl Body {
                 let p = ViolinPreset::golden();
                 ViolinPreset { modes: thinned(&p.modes, n.into()), ..p }
             }
-        };
-        ViolinPreset { f_holes: 0.0, open_strings: 0.0, room: 0.0, ..p.with_rosin(0.82 * rosin) }
+        }
     }
+}
+
+/// An instrument without what the stage adds itself.
+fn bare(p: ViolinPreset, rosin: f64) -> ViolinPreset {
+    ViolinPreset { f_holes: 0.0, open_strings: 0.0, room: 0.0, ..p.with_rosin(0.82 * rosin) }
 }
 
 /// How much of each performer is heard, and from where.
@@ -182,7 +190,9 @@ struct Player {
     violin: Violin,
     wood: Wood,
     ears: [(Air, Sympathy); 2],
-    past: [f64; 11],
+    past: [f64; 17],
+    /// What was sent from its seat to either ear.
+    seat: [[f64; 2]; SEAT + 1],
     frame: BowFrame,
     seen: Follower,
     ear: Ear,
@@ -192,6 +202,9 @@ struct Player {
 /// Samples a blow lasts, and samples the body is followed afterwards.
 const BLOW: u32 = 96;
 const RING: u32 = 72_000;
+
+/// Samples by which a player at the side reaches the far ear later, 0.35 ms.
+const SEAT: usize = 17;
 
 /// Values per player in [`Stage::look`].
 pub const LOOK_PLAYER: usize = 8 + 2 * PARTIALS;
@@ -255,7 +268,8 @@ impl Stage {
             violin: Violin::new(&body.preset(1.0), seed + 10 + v as u64),
             wood: Wood::new(&body.preset(1.0)),
             ears: [(); 2].map(|()| (Air::default(), Sympathy::default())),
-            past: [0.0; 11],
+            past: [0.0; 17],
+            seat: [[0.0; 2]; SEAT + 1],
             frame: BowFrame::rest(220.0),
             seen: Follower::default(),
             ear: Ear::default(),
@@ -316,8 +330,12 @@ impl Stage {
         let (writes, clock, seed) = (core::mem::take(&mut self.writes), self.clock, self.seed);
         let (body, rosin, gain, touch, listens) = (self.body, self.rosin, self.gain, self.touch, self.listens);
         let strings = self.strings;
+        let sizes = [0, 1, 2].map(|v| self.players[v].hand.size);
         *self = Stage { writes, gain, touch, listens, strings, ..Stage::new(clock, seed) };
         self.rebuild(body, rosin);
+        for (v, size) in sizes.into_iter().enumerate().filter(|s| s.1 != Size::Violin) {
+            self.hand_over(v, size);
+        }
         self.ms = ms;
         let cycle = (ms as f64 * clock.hz() / 1000.0) as u64;
         let n = self.writes.partition_point(|w| w.cycle < cycle);
@@ -337,14 +355,27 @@ impl Stage {
             return;
         }
         (self.body, self.rosin) = (body, rosin);
-        let preset = body.preset(rosin);
-        for (v, p) in self.players.iter_mut().enumerate() {
-            p.violin = Violin::new(&preset, self.seed + 10 + v as u64);
-            p.wood = Wood::new(&preset);
+        for v in 0..3 {
+            self.hand_over(v, self.players[v].hand.size);
         }
     }
 
-    /// Let the first two players improvise, in a state or as they like, or play what is
+    /// Give player `v` a violin or a cello. The strings start anew. The choice of wood
+    /// is the violins'; there is one cello.
+    pub fn hand_over(&mut self, v: usize, size: Size) {
+        let whole = match size {
+            Size::Violin => self.body.whole(),
+            Size::Cello => ViolinPreset::cello(),
+        };
+        let preset = bare(whole, self.rosin);
+        let p = &mut self.players[v];
+        p.hand.size = size;
+        p.violin = Violin::new(&preset, self.seed + 10 + v as u64);
+        p.wood = Wood::new(&preset);
+        p.ears = [(); 2].map(|()| (Air::of(&preset), Sympathy::of(&preset)));
+    }
+
+    /// Let the players improvise, in a state or as they like, or play what is
     /// written.
     pub fn improvise(&mut self, on: bool, state: Option<&'static State>) {
         if on != self.improviser.is_some() {
@@ -445,7 +476,7 @@ impl Stage {
         }
         let mut read = [self.ahead; 3];
         if let Some(two) = &mut self.improviser {
-            [read[0], read[1]] = two.hear(&self.ahead);
+            read = two.hear(&self.ahead);
         }
         let mut dry = [[[0.0f32; 2]; FRAME]; 3];
         let told: [Heard; 3] = core::array::from_fn(|v| self.players[v].ear.heard());
@@ -515,7 +546,9 @@ impl Stage {
                     let plate = if v == 0 { mix.plate } else { 1.0 };
                     // the open strings ring from the front as well: an open A would fill the
                     // silence that the two openings leave at 440 Hz
-                    ear[e] = plate * (x + 0.75 * strings.run(x + air[e]));
+                    // a cello's share its bridge and sound through the body already
+                    let along = if p.hand.size == Size::Cello { 0.0 } else { 0.75 };
+                    ear[e] = plate * (x + along * strings.run(x + air[e]));
                 }
                 if v == 0 {
                     let y = self.slits.run(air[0], &scene);
@@ -525,13 +558,20 @@ impl Stage {
                     p.past.rotate_right(1);
                     p.past[0] = air[1];
                     ear[0] += air[0];
-                    ear[1] += 0.5 * (p.past[9] + air[1]);
+                    // the two holes of a cello lie further apart, as in ndarray
+                    let apart = if p.hand.size == Size::Cello { 16 } else { 9 };
+                    ear[1] += 0.5 * (p.past[apart] + air[1]);
                 }
                 // the chip speaks from the same place, but not through wood
                 let beep = 0.30 * mix.chip[v] * voice;
                 let side = [[0.95, 0.95], [1.1, 0.72], [0.72, 1.1]][v];
+                // the second sits to the left, the third to the right, and their sound
+                // reaches the other ear a little later
+                let late = [[0, 0], [0, SEAT], [SEAT, 0]][v];
+                p.seat.rotate_right(1);
+                p.seat[0] = ear.map(|x| x + beep);
                 for e in 0..2 {
-                    sum[e] += side[e] * (ear[e] + beep);
+                    sum[e] += side[e] * p.seat[late[e]][e];
                 }
                 hall += 0.5 * (ear[0] + ear[1]) + 0.6 * beep;
                 let sent = air[0] + beep;

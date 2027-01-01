@@ -74,6 +74,8 @@ enum Joint {
 /// The arm and hand of one player.
 #[derive(Clone, Debug)]
 pub struct Bowing {
+    /// The instrument in this hand.
+    pub size: Size,
     clock: Clock,
     voice: usize,
     env: Envelope,
@@ -102,6 +104,42 @@ pub struct Bowing {
     /// What the ear has asked of the finger, in cents, and how far it has followed.
     wish: f64,
     trim: Limb,
+}
+
+/// What a hand holds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Size {
+    /// From G3.
+    #[default]
+    Violin,
+    /// From C2.
+    Cello,
+}
+
+impl Size {
+    /// A chip has no lowest tone, a string instrument has: what lies under its lowest
+    /// string it plays an octave or more higher. Bowed below that the model only
+    /// scratches.
+    pub fn playable(self, hz: f64) -> f64 {
+        let lowest = match self {
+            Size::Violin => 190.0,
+            Size::Cello => 63.4,
+        };
+        hz * 2f64.powf((lowest / hz.max(1.0)).log2().ceil().max(0.0))
+    }
+
+    /// Wave impedance of the string on which this pitch is usually played, in kg/s.
+    pub fn string(self, hz: f64) -> f64 {
+        match self {
+            Size::Violin => string_weight(hz),
+            Size::Cello => match hz {
+                f if f < 97.0 => 1.1,
+                f if f < 146.0 => 0.9,
+                f if f < 219.0 => 0.7,
+                _ => 0.55,
+            },
+        }
+    }
 }
 
 /// One string of the violin.
@@ -139,6 +177,7 @@ impl Bowing {
         Bowing {
             clock,
             voice,
+            size: Size::default(),
             env: Envelope::default(),
             gate: false,
             ms: 0,
@@ -249,7 +288,7 @@ impl Bowing {
         }
         self.gate = gate;
         if word != self.word && word != 0 {
-            let (to, from) = (self.clock.pitch(word).log2(), self.finger.goal());
+            let (to, from) = (self.size.playable(self.clock.pitch(word)).log2(), self.finger.goal());
             // one 50 Hz step of a vibrato is small: the finger rolls through the steps
             let rise = if (to - from).abs() < 0.8 / 12.0 { 0.022 } else { 0.003 };
             self.finger.go(to, rise);
@@ -262,7 +301,9 @@ impl Bowing {
         let env = if self.env.rising() && ad >> 4 < 5 { 1.0 } else { self.env.level() };
         let wish = (env.min(sustain) + 0.3 * (env - sustain).max(0.0)) * regs.volume();
         // before the stroke speaks the weight is already there
-        self.level.go(wish, if self.ms < self.stroke { 0.008 } else { 0.035 });
+        // heavier strings answer later
+        let slow = if self.size == Size::Cello { 1.8 } else { 1.0 };
+        self.level.go(wish, slow * if self.ms < self.stroke { 0.008 } else { 0.035 });
         let level = self.level.step().max(0.0);
         // about 20 dB from a whisper to full force, and a real end at the bottom
         let pace =
@@ -313,7 +354,7 @@ impl Bowing {
         } else if slips >= self.gave + 3 && (ms - self.stroke) as f64 * 1e-3 > 6.0 / hz {
             self.pushing *= 0.94;
         }
-        self.string += 0.12 * (self.on.map_or_else(|| string_weight(hz), |s| s.weight) - self.string);
+        self.string += 0.12 * (self.on.map_or_else(|| self.size.string(hz), |s| s.weight) - self.string);
         let paced = drawn.abs().max(0.6 * pace);
         let press = weight * flowing_force(hz, self.string, paced, contact) * (1.0 + self.pushing);
         self.ms += 1;
@@ -397,5 +438,13 @@ mod tests {
         assert!(f[1400].force < 0.01);
         let tail = rms(&y[48 * 2400..]);
         assert!(tail < 0.05 * rms(&y[48 * 500..48 * 700]));
+    }
+
+    #[test]
+    fn a_violin_plays_no_bass() {
+        for (hz, violin, cello) in [(55.0, 220.0, 110.0), (98.0, 196.0, 98.0), (440.0, 440.0, 440.0)] {
+            let got = [Size::Violin, Size::Cello].map(|s| s.playable(hz));
+            assert!((got[0] - violin).abs() < 1e-9 && (got[1] - cello).abs() < 1e-9, "{hz} {got:?}");
+        }
     }
 }

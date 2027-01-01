@@ -388,6 +388,7 @@ class Desk {
     }
     this.look.set(new Float32Array(this.w.memory.buffer, this.w.overhear(), 75));
     water?.overhear(this.at + this.hop * 0.01, this.look);
+    attend(left, right);
     this.hop++;
   }
   // at the end of the stretch, or of the whole, it begins again: with what she has

@@ -12,6 +12,7 @@ use strada::graph;
 use strada::lift::{Lifter, Sung, Track};
 use strada::passage::{Coach, Passage};
 use strada::performer::{self, Performer};
+use strada::reader::{self, Reader};
 use strada::recall::Feeling;
 use strada::sid::{Clock, Write};
 use strada::stage::LOOK;
@@ -114,6 +115,62 @@ pub extern "C" fn overhear() -> usize {
             r.look.as_ptr() as usize
         })
     })
+}
+
+/// Somebody who compares what sounds with the named states.
+struct Attention {
+    reader: Reader,
+    pcm: [f32; reader::HOP],
+    look: [f32; reader::LOOK],
+}
+
+thread_local! {
+    static ATTENTION: RefCell<Option<Box<Attention>>> = const { RefCell::new(None) };
+}
+
+/// Forget what was heard. Returns where 10 ms of mono sound have to be written.
+#[unsafe(no_mangle)]
+pub extern "C" fn attentive() -> usize {
+    let fresh = Attention { reader: Reader::default(), pcm: [0.0; reader::HOP], look: [0.0; reader::LOOK] };
+    ATTENTION.with_borrow_mut(|a| a.insert(Box::new(fresh)).pcm.as_ptr() as usize)
+}
+
+/// Hear what was written there.
+#[unsafe(no_mangle)]
+pub extern "C" fn notice() {
+    ATTENTION.with_borrow_mut(|a| {
+        if let Some(a) = a.as_deref_mut() {
+            a.reader.hear(&a.pcm);
+        }
+    });
+}
+
+/// What it resembles: address of seven floats, see `strada::reader`.
+#[unsafe(no_mangle)]
+pub extern "C" fn reading() -> usize {
+    ATTENTION.with_borrow_mut(|a| {
+        a.as_deref_mut().map_or(0, |a| {
+            a.reader.read(&mut a.look);
+            a.look.as_ptr() as usize
+        })
+    })
+}
+
+/// The labels of all named states, a line each, in the order of their numbers from 1.
+static LABELS: LazyLock<String> = LazyLock::new(|| {
+    lance_graph_contract::qualia_profile::NAMED.iter().map(|n| n.label).collect::<Vec<_>>().join("\n")
+});
+
+/// Address of the labels in UTF-8.
+#[unsafe(no_mangle)]
+pub extern "C" fn labels_at() -> usize {
+    LABELS.as_ptr() as usize
+}
+
+/// Their length in bytes.
+#[unsafe(no_mangle)]
+pub extern "C" fn labels() -> usize {
+    LABELS.len()
 }
 
 /// A recording on the desk and what was understood of it.

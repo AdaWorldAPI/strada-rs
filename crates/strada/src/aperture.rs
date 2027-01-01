@@ -11,6 +11,7 @@
 
 use crate::{RATE, SOUND};
 use core::f64::consts::TAU;
+use ndarray::hpc::audio::bowed::ViolinPreset;
 
 /// Distance between the two f-holes in metres.
 pub const SPACING: f64 = 0.09;
@@ -55,19 +56,25 @@ pub struct Air([Biquad; 7]);
 
 impl Default for Air {
     fn default() -> Self {
-        Air([
-            Biquad::low(273.0, 6.0, -0.13),
-            Biquad::band(468.0, 16.0, 0.30),
-            Biquad::band(1035.0, 14.0, 1.0),
-            Biquad::band(1290.0, 14.0, 0.95),
-            Biquad::band(1610.0, 14.0, 0.75),
-            Biquad::band(1890.0, 14.0, 0.65),
-            Biquad::band(2450.0, 5.0, 0.55),
-        ])
+        Air::of(&ViolinPreset::golden())
     }
 }
 
 impl Air {
+    /// The air in this instrument.
+    pub fn of(preset: &ViolinPreset) -> Self {
+        let deep = |f: f64| f / preset.size;
+        Air([
+            Biquad::low(deep(273.0), 6.0, -0.13),
+            Biquad::band(deep(468.0), 16.0, 0.30),
+            Biquad::band(deep(1035.0), 14.0, 1.0),
+            Biquad::band(deep(1290.0), 14.0, 0.95),
+            Biquad::band(deep(1610.0), 14.0, 0.75),
+            Biquad::band(deep(1890.0), 14.0, 0.65),
+            Biquad::band(deep(2450.0), 5.0, 0.55),
+        ])
+    }
+
     /// What leaves through both openings together while the wood radiates `x`.
     pub fn run(&mut self, x: f64) -> f64 {
         self.0.iter_mut().map(|b| b.run(x)).sum()
@@ -85,15 +92,20 @@ pub struct Sympathy {
 
 impl Default for Sympathy {
     fn default() -> Self {
-        let tune = [196.0, 293.66, 440.0, 659.26].map(|f: f64| {
+        Sympathy::of(&ViolinPreset::golden())
+    }
+}
+
+impl Sympathy {
+    /// The open strings of this instrument.
+    pub fn of(preset: &ViolinPreset) -> Self {
+        let tune = preset.tuning.map(|f: f64| {
             let d = RATE / f - 0.5;
             (d as usize, d.fract(), 10f64.powf(-3.0 / (f * 1.6)))
         });
         Sympathy { lines: tune.map(|(len, ..)| vec![0.0; len + 3]), at: [0; 4], tune }
     }
-}
 
-impl Sympathy {
     /// The strings' answer to `x`.
     pub fn run(&mut self, x: f64) -> f64 {
         let mut sum = 0.0;
@@ -278,7 +290,7 @@ mod tests {
     use super::*;
     use crate::FRAME;
     use crate::observe::{db, partial, rms};
-    use ndarray::hpc::audio::bowed::{BowFrame, Violin, ViolinPreset};
+    use ndarray::hpc::audio::bowed::{BowFrame, Violin};
 
     fn bowed(preset: &ViolinPreset) -> Vec<[f64; 2]> {
         let mut v = Violin::new(preset, 5);

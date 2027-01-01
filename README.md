@@ -61,6 +61,7 @@ register writes ─┬─► Chip ───────────────�
 | `recall.rs`, `performer.rs` | playing from those nodes alone, and carrying a manner to another piece |
 | `qualia.rs`, `compose.rs` | named musical states, and a piece from each |
 | `improvise.rs` | the violins fill the gaps of the game |
+| `reader.rs` | which home, mode and named states a sound resembles, live |
 | `stage.rs`, `director.rs` | everybody together; every control is a numbered action |
 | `web/water.js` | the picture, from partials and travel time |
 | `web/desk.js` | two decks and a monitor |
