@@ -172,7 +172,7 @@ const RING: u32 = 72_000;
 /// Values per player in [`Stage::look`].
 pub const LOOK_PLAYER: usize = 8 + 2 * PARTIALS;
 /// Values in [`Stage::look`].
-pub const LOOK: usize = 16 + 3 * LOOK_PLAYER;
+pub const LOOK: usize = 16 + 3 * LOOK_PLAYER + 3;
 
 /// The whole performance.
 pub struct Stage {
@@ -520,6 +520,9 @@ impl Stage {
     ///
     /// Then per player: pitch, bow speed, bow force, contact, slips, loudness, turns
     /// of the fundamental (whole and rest), and the partials of what it sends out.
+    ///
+    /// At the end, per player, the pitch its ear finds in its own sound, 0 if it finds
+    /// none. The pitch above is only what the hand meant.
     pub fn look(&self, out: &mut [f32; LOOK]) {
         let m = &self.mix;
         let s = &m.scene;
@@ -566,6 +569,11 @@ impl Stage {
                 o[8 + 2 * k] = z.re as f32;
                 o[9 + 2 * k] = z.im as f32;
             }
+        }
+        for (p, o) in self.players.iter().zip(&mut out[16 + 3 * LOOK_PLAYER..]) {
+            let h = p.ear.heard();
+            let sounds = h.sure && p.loud > 0.002;
+            *o = if sounds { (f64::from(p.frame.pitch_hz) * 2f64.powf(h.cents / 1200.0)) as f32 } else { 0.0 };
         }
     }
 }

@@ -21,7 +21,7 @@ const STEP: usize = 16;
 pub const LOOK: usize = 6 * WAVES + 3;
 
 /// The place of wave `k`, from 108 Hz to 2.8 kHz.
-fn place(k: usize) -> usize {
+pub(crate) fn place(k: usize) -> usize {
     2 + 2 * k
 }
 

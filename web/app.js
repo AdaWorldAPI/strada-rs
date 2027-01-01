@@ -134,11 +134,36 @@ function deskLook() {
   l[21] = (left + right) * 0.5;
   return l;
 }
+// the practice, as far as it has come
+function lesson() {
+  const { passes = [], loop, coach, figures } = desk;
+  show("lesson", !!desk.lanes && !desk.kept);
+  show("memory", !!desk.lanes);
+  show("recall", !desk.kept);
+  show("feelings", !!desk.kept);
+  show("fader", !desk.kept);
+  show("splitter", !desk.kept);
+  $("practise").textContent = loop ? "Stop the loop" : "Practise these eight seconds";
+  const best = Math.min(...passes);
+  $("passes").innerHTML = passes.map((d) => `<i style="height:${Math.round(clamp(d / 0.7, 0.05, 1) * 100)}%"${d === best ? ' class="best"' : ""}></i>`).join("");
+  $("progress").textContent = !passes.length
+    ? coach ? "She plays it once as it is" : ""
+    : `${coach ? `Pass ${passes.length}` : "Done"}: ${passes.length > 1 ? `${Math.max(0, Math.round(100 * (1 - best / passes[0])))} % closer to the recording` : "first take heard"}`;
+  const key = (figures || []).join();
+  if ($("figures").dataset.key === key) return;
+  $("figures").dataset.key = key;
+  $("figures").innerHTML = (figures || []).map(([a, b]) => `<button type="button" data-from="${a}" data-to="${b}">${Math.floor(a / 6000)}:${String(Math.floor((a / 100) % 60)).padStart(2, "0")}</button>`).join("");
+  show("figuresBox", !!figures?.length);
+}
 let told = 0;
 function readings(time) {
   monitor.draw(desk);
   if (time - told < 120) return;
   told = time;
+  lesson();
+  const facets = $("showFacets").checked && !!desk.rows;
+  show("facets", facets);
+  if (facets) (desk.facets ??= new Facets($("facets"), desk.w)).draw(desk.rows, Math.max(1, desk.rowAt(desk.place() * 100)));
   const clockOf = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
   if (desk.tape) {
     $("strip").max = desk.tape.duration;
@@ -506,6 +531,23 @@ $("split").onchange = () => {
 };
 $("decks").addEventListener("change", (e) => e.target.name === "deck" && desk.perform());
 $("strip").onchange = () => desk.cue(number("strip"));
+$("practise").onclick = () => {
+  if (desk.loop) return desk.rest();
+  const t = desk.place() * 100;
+  desk.practise(t - 400, t + 400);
+};
+$("figures").onclick = (e) => {
+  const b = e.target.closest("[data-from]");
+  if (b) desk.practise(+b.dataset.from, Math.min(+b.dataset.to, +b.dataset.from + 1200));
+};
+$("before").onchange = () => {
+  desk.writes = $("before").checked ? desk.plain : desk.better || desk.plain;
+  desk.enter();
+};
+$("recall").onclick = () => onDesk((d) => d.remember((d.kept || d.rows).slice(), `${d.name}, from memory`));
+$("save").onclick = () => desk.save();
+$("carry").onclick = () => onDesk((d) => d.carry());
+for (const f of document.querySelectorAll("[data-feel]")) f.onchange = () => (($("rotor").textContent = f.max === "25" ? f.value / 100 : $("rotor").textContent), desk.feel(...[...document.querySelectorAll("[data-feel]")].map((f) => f.value / 100)));
 $("monitor").onclick = (e) => {
   const b = $("monitor").getBoundingClientRect();
   if (desk?.tape) desk.cue(desk.place() + ((e.clientX - b.left) / b.width - 0.5) * 6);

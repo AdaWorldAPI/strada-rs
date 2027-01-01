@@ -5,13 +5,16 @@ writes. The water shows the field they make.
 
 ![Four frames: the old machine, two openings, the circle that stays open, and the game on the water](docs/img/strada.jpg)
 
-`dist/strada.html` is the whole thing in one offline file of 457 KiB: instrument,
+`dist/strada.html` is the whole thing in one offline file of 721 KiB: instrument,
 score, picture and a playable 6502 game. Nothing in it is recorded.
+
+![A recording on the desk: its line in cyan, Strada's string in gold, the strokes below](docs/img/desk.jpg)
 
 | | |
 |---|---|
 | **The unclosed circle** | Two minutes for three voices. A chip tune finds a bow, two openings answer each other, twelve pure fifths climb and come back a comma too high. |
 | **The machine that dreamed it was wood** | Starwake from [C64-rs](https://github.com/AdaWorldAPI/C64-rs), unchanged and playable. One slider leads from its own bitmap and chip to water and violin. |
+| **Your own music** | Any recording through the two openings, left channel left, right channel right, in six waters. Its leading voice is lifted into register writes, and Strada plays along: crossfader, split monitor, practice. Save what she knows, and she plays it later without the recording, softer or with more longing, or plays Starwake in that manner. Or listen to another tab. |
 | **Long notes** | The laboratory. Walk through the interference, draw the bow by hand, close an opening, scramble the phase, change the wood. |
 | **The comma** | 220 Hz against 223 Hz, and the tempered control. |
 
@@ -30,6 +33,8 @@ node web/still.cjs docs circle:96000     # an exact frame at 96 s
 
 ndarray and C64-rs are fetched at pinned revisions and called, not copied.
 
+`Dockerfile` builds the page and serves it as one static file.
+
 ## How it hangs together
 
 ```text
@@ -47,8 +52,15 @@ register writes ─┬─► Chip ───────────────�
 | `wood.rs` | ndarray's body table as a bank that anything can push |
 | `aperture.rs` | the two openings, the listener, `|P1 + P2|²` |
 | `manner.rs` | vibrato and articulation taken from one tune and given to another |
+| `ear.rs` | the players' cochlea, and what the finger does about it |
+| `stereo.rs` | any music as twelve waves from two openings |
+| `lift.rs` | the leading voice of a recording as pitch, strokes and registers |
+| `passage.rs` | the notes of a passage, and practising it |
+| `graph.rs`, `helix.rs` | every note as a 512 byte node of lance-graph |
+| `recall.rs`, `performer.rs` | playing from those nodes alone, and carrying a manner to another piece |
 | `stage.rs`, `director.rs` | everybody together; every control is a numbered action |
 | `web/water.js` | the picture, from partials and travel time |
+| `web/desk.js` | two decks and a monitor |
 | `web/world.js` | what the guest's events mean to the instrument |
 
 Piece, seed and the list of actions are a whole performance and repeat it sample

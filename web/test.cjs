@@ -6,6 +6,29 @@ const path = require("node:path");
 const url = "file://" + path.resolve(__dirname, "../dist/strada.html");
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
+const fiddler = async () => {
+  // a fiddler who does not exist: eight notes over a held fifth, as a WAV file
+  const line = [440, 494, 523, 659, 587, 440, 392, 330],
+    n = 48000 * 10,
+    v = new DataView(new ArrayBuffer(44 + 4 * n));
+  const word = (at, s) => [...s].forEach((c, i) => v.setUint8(at + i, c.charCodeAt(0)));
+  word(0, "RIFF"), v.setUint32(4, 36 + 4 * n, true), word(8, "WAVEfmt ");
+  [16, 0x20001, 48000, 192000, 0x100004].forEach((x, i) => v.setUint32(16 + 4 * i, x, true));
+  word(36, "data"), v.setUint32(40, 4 * n, true);
+  for (let i = 0; i < n; i++) {
+    const t = i / 48000,
+      u = t % 0.6,
+      f = line[((t / 0.6) | 0) % 8];
+    let x = 0;
+    for (let h = 1; h < 8; h++) x += Math.sin(2 * Math.PI * f * h * t) / h;
+    x *= Math.min(1, u / 0.03, (0.6 - u) / 0.05);
+    const pad = Math.sin(2 * Math.PI * 110 * t) + Math.sin(2 * Math.PI * 165 * t);
+    v.setInt16(44 + 4 * i, 5000 * x + 1500 * pad, true);
+    v.setInt16(46 + 4 * i, 5000 * x - 1500 * pad, true);
+  }
+  self.line = line;
+  await listen(new File([v], "nobody.wav", { type: "audio/wav" }));};
+
 const tests = {
   async "a piece starts, keeps time and follows the listener"(page) {
     await page.click("#title .first");
@@ -120,29 +143,7 @@ const tests = {
   },
 
   async "a recording is followed and played along in time"(page) {
-    await page.evaluate(async () => {
-      // a fiddler who does not exist: eight notes over a held fifth, as a WAV file
-      const line = [440, 494, 523, 659, 587, 440, 392, 330],
-        n = 48000 * 10,
-        v = new DataView(new ArrayBuffer(44 + 4 * n));
-      const word = (at, s) => [...s].forEach((c, i) => v.setUint8(at + i, c.charCodeAt(0)));
-      word(0, "RIFF"), v.setUint32(4, 36 + 4 * n, true), word(8, "WAVEfmt ");
-      [16, 0x20001, 48000, 192000, 0x100004].forEach((x, i) => v.setUint32(16 + 4 * i, x, true));
-      word(36, "data"), v.setUint32(40, 4 * n, true);
-      for (let i = 0; i < n; i++) {
-        const t = i / 48000,
-          u = t % 0.6,
-          f = line[((t / 0.6) | 0) % 8];
-        let x = 0;
-        for (let h = 1; h < 8; h++) x += Math.sin(2 * Math.PI * f * h * t) / h;
-        x *= Math.min(1, u / 0.03, (0.6 - u) / 0.05);
-        const pad = Math.sin(2 * Math.PI * 110 * t) + Math.sin(2 * Math.PI * 165 * t);
-        v.setInt16(44 + 4 * i, 5000 * x + 1500 * pad, true);
-        v.setInt16(46 + 4 * i, 5000 * x - 1500 * pad, true);
-      }
-      self.line = line;
-      await listen(new File([v], "nobody.wav", { type: "audio/wav" }));
-    });
+    await page.evaluate(fiddler);
     await page.waitForFunction(() => desk.lanes, null, { timeout: 60000 });
     await page.evaluate(() => (($("split").checked = true), $("split").onchange(), desk.cue(1)));
     await page.waitForFunction(() => desk.place() > 5, null, { timeout: 30000 });
@@ -161,6 +162,20 @@ const tests = {
     });
     assert(r.heard > 0.9 && r.played > 0.9 && r.sounding > 100, JSON.stringify(r));
     assert(r.pans[0] < -0.9 && r.pans[1] > 0.9 && Math.abs(r.water) < 0.3, JSON.stringify(r));
+    // practice: the stretch loops, and what was learned goes into the part in order
+    await page.evaluate(() => desk.practise(300, 600));
+    await page.waitForFunction(() => desk.passes.length >= 3, null, { timeout: 90000 });
+    const p = await page.evaluate(() => {
+      const w = desk.writes;
+      let sorted = true;
+      for (let i = 3; i < w.length; i += 3) sorted &&= w[i] >= w[i - 3];
+      return { sorted, loop: desk.loop, place: desk.place(), notes: desk.learned.knots.length / 6,
+        // the stretch has all facets now, the rest those of the recording
+        facets: [1, desk.rowAt(450)].map((r) => [...Array(32).keys()].filter((f) => desk.rows[512 * r + 16 * f + 1]).length), all: desk.passes.every((d) => d > 0 && d < 2), other: desk.better !== desk.plain };
+    });
+    assert(p.sorted && p.all && p.other && p.notes >= 5 && p.place * 100 < p.loop[1] + 120, JSON.stringify(p));
+    assert(p.facets[1] >= p.facets[0] + 14 && p.facets[0] >= 15, JSON.stringify(p));
+    await page.evaluate(() => desk.rest());
     await page.setViewportSize({ width: 360, height: 740 });
     await wait(200);
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
@@ -168,6 +183,41 @@ const tests = {
     await page.evaluate(() => play("lab"));
     await wait(400);
     assert(await page.evaluate(() => !desk.node && Math.abs(sound.pan.pan.value) < 0.1 && $("desk").hidden));
+  },
+
+  async "the recording goes, the page is started again, and she still knows it"(page) {
+    await page.evaluate(fiddler);
+    await page.waitForFunction(() => desk.lanes && !desk.student, null, { timeout: 60000 });
+    const [file] = await Promise.all([page.waitForEvent("download"), page.evaluate(() => desk.save())]);
+    const path = await file.path();
+    const rows = require("fs").readFileSync(path);
+    assert.equal(rows.length % 512, 0);
+    await page.reload();
+    await page.evaluate(() => (quality = 0.25));
+    const open = (buffer, name) => page.setInputFiles("#file", { name, mimeType: "application/octet-stream", buffer });
+    // something else is refused, in words, and nothing starts
+    await open(Buffer.alloc(1024, 7), "else.noderows");
+    await page.waitForFunction(() => /not notes of Strada/.test($("trouble").textContent));
+    await open(rows, "nobody.noderows");
+    await page.waitForFunction(() => desk?.kept && desk.place() > 4, null, { timeout: 30000 });
+    const r = await page.evaluate(() => {
+      const near = (a, b) => Math.abs(1200 * Math.log2(a / b)) < 60;
+      const line = [440, 494, 523, 659, 587, 440, 392, 330];
+      const truth = (k) => ((k / 100) % 0.6 > 0.15 && (k / 100) % 0.6 < 0.5 ? line[((k / 60) | 0) % 8] : 0);
+      const played = desk.played.filter((p) => p[0] > 60 && truth(p[0]) && p[6] > 0);
+      return { n: played.length, near: played.filter((p) => near(p[6], truth(p[0]))).length / played.length, node: !desk.node.buffer, water: desk.look[72] + desk.look[73], sound: [...desk.blocks.values()].some((b) => b[0].some((x) => Math.abs(x) > 0.01)) };
+    });
+    assert(r.n > 60 && r.near > 0.9 && r.node && r.sound && r.water > 0.005, JSON.stringify(r));
+    // played differently it takes longer, and the kept notes stay as they are
+    const other = await page.evaluate(() => {
+      const [n, kept] = [desk.n, desk.kept.join()];
+      desk.feel(0.5, 1, 0.5, 1, 0.09);
+      return [n, desk.n, kept === desk.kept.join()];
+    });
+    assert(other[1] > other[0] && other[2], String(other));
+    // and another tune in this manner
+    await page.evaluate(() => $("carry").click());
+    await page.waitForFunction(() => desk.rows.length === 129 * 512 && /^Starwake/.test($("name").textContent));
   },
 
   async "every water can be drawn"(page) {
@@ -199,6 +249,7 @@ const tests = {
   });
   let failed = 0;
   for (const [name, test] of Object.entries(tests)) {
+    if (process.argv[2] && !name.includes(process.argv[2])) continue;
     const page = await browser.newPage({ viewport: { width: 640, height: 400 } });
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));

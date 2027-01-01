@@ -83,12 +83,146 @@ cross term. The run is too short to call that agreement.
 | tempered, steady | 0 | 1.7 Hz | 0.13 |
 | act V, everything | 2.995 Hz | 3.06 Hz | 0.87 |
 
+Measured before the players could hear themselves.
+
 A register step is 0.059 Hz, so 3.0015 becomes 2.995. Two people drift by a cent or
 two each. That moved the beat by a tenth in this take.
 
 A violin body hardly radiates 220 Hz; its lowest resonance is at 273 Hz. Much of the
 beating of two violins is therefore 6 Hz in the octave. In act V the chip's triangles
 carry the slow 3 Hz underneath.
+
+## Does hearing steady the hand?
+
+The ear is the causal cochlea of lance-graph's `musical-resonance-lab`, equal to it to
+1e-12. It compares with the intended phase, so that a vibrato is not an error. Judged by
+ndarray's ear in 100 ms windows, each row on fresh seeds; "wins" counts takes that are
+nearer to the written pitch than the same take played deaf.
+
+| unsteadiness | deaf | hearing itself | wins |
+|---|---|---|---|
+| none | 1.9 cents | 1.8 | 7 of 12 |
+| ordinary | 2.3 | 2.3 | 4 of 12 |
+| three times that | 5.0 | 3.9 | 11 of 12 |
+
+So it removes the mean error (−0.9 to 0.0 cents) and helps a truly unsteady hand. The
+ordinary one trembles no more than string and body do by themselves. Hearing another
+player instead is a disaster (40 cents), as it should be. On the eight seeds used while
+building it, the ordinary hand had won 8 of 8; that did not hold.
+
+The first version was worse than deafness: strong partials leaked into the places of
+weak ones and pulled everybody two cents flat. It now thinks in whole periods.
+
+Hair, rosin, force, contact and verve were tried by ear against ndarray's approved
+player, distance counted in that player's own scatter. The hand as it is: 0.95. Best
+found: 0.94, which is nothing. Half or one and a half times the rosin: 1.3 to 1.4. Force
+up or down by 15 to 50 %: 1.0 to 2.4. ndarray's own measure of a full tone was not used
+as the aim, because it counts all roughness as bad and would choose no rosin.
+
+## From a recording to the bow
+
+One minute is heard in a second. Where the truth is known, share of looks within 50
+cents: our own bow alone over 90 %; fast figures up to D7 over a soft chord 93 %, above
+1600 Hz 86 %; over a chord half as loud again as the violin 89 %, above 1600 Hz 67 %.
+
+Two old public recordings (Heifetz in the Chaconne, a Mendelssohn concerto with
+orchestra; not in this repository) were used for trying out. There is no score to check
+them against. The notes found belong to the right keys. Played live in the page, the
+bow's own sound follows the lifted line in 97 and 96 % of the looks without delay. That
+says that Strada plays what was lifted, not that it was lifted rightly.
+
+Pitch, time and loudness are in a recording. Strokes are guessed from dips. String,
+position, force and contact are what this hand would do. One voice is followed; double
+stops lose a note, and when the orchestra leads, the orchestra is followed.
+
+## Practice
+
+A passage is a graph: notes in order, arcs to where the same figure was before. In a
+pass she plays, hears herself with the ear that heard the recording, and corrects every
+note in pitch, loudness and start. What counts are takes with seeds she did not learn
+from. The best state is kept. Distance 1 is a quarter tone and 6 dB off all the time.
+
+| six seconds of | before | after six passes, best kept |
+|---|---|---|
+| Chaconne, 0:10 | 0.27 | 0.28 |
+| Chaconne, 0:24 | 0.48 | 0.26 |
+| Chaconne, 0:40 | 0.30 | 0.28 |
+| Mendelssohn, 0:04 | 0.30 | 0.29 |
+| Mendelssohn, 0:30 | 0.50 | 0.39 |
+
+These are means over eight seeds that took no part, neither in learning nor in choosing
+the best pass. What was far off comes closer; what was close already does not. After two
+to five passes it gets no better. Sharing what was learned between returns of a figure
+brought nothing. Nor did taking larger steps where a correction had proved itself (0.26,
+0.26, 0.28, 0.29 and 0.39 in the same order).
+The distance knows pitch and loudness; tone colour, vibrato and attack are not in it.
+
+## The graph
+
+Every note is one `NodeRow` of lance-graph: 512 bytes, key, edges and thirty facets of
+`classid(4) | 12`. `graph.rs` has the list. Row 0 is the recording. Edges lead to the
+notes before and after, to the same moment of a figure before and after, and to the
+beginning of the stroke. The key runs recording, figure, stroke, note, so a prefix finds
+every return of a moment.
+
+No concept was minted in OGAR for this. All classids have the default class on the left
+and a plain number on the right. That is a placeholder, one constant long.
+
+The three corrections of a note are `CausalEdge64` edges: intervention, P and O active,
+truth from the passes through the crate's own `revision`. The intonation is a residue in
+the six bytes of `helix`. That crate needs its own checkout of ndarray beside it, so the
+encoder was copied and is held to the original by 128 cases. Whether helix does more here
+than plain cents was not tested. Cents would be shorter.
+
+Rows are written and read in memory and as a file. Nothing goes through lance-graph's
+`persist_cycle` yet, and no lane uses Codec9.
+
+## From memory
+
+`recall.rs` plays from the rows alone. The same passages, the same four seeds, distance
+from the recording:
+
+| eight seconds of | from every look | from the rows |
+|---|---|---|
+| Chaconne, 0:24 | 0.47 | 0.49 |
+| Chaconne, 0:40 | 0.29 | 0.32 |
+| Mendelssohn, 0:04 | 0.37 | 0.39 |
+| Mendelssohn, 0:30 | 0.50 | 0.52 |
+
+Loudness is 1 dB off, pitch 8 to 44 cents; the large ones are leaps inside what was taken
+for one note. A whole row is no smaller than the looks it replaces: 18 KB against 16 KB
+for eight seconds. Playing needs eight of the 32 facets, which would be 4 KB.
+
+A vibrato of 3 cents at 220 Hz comes back with less than half a cent of error. A rail
+of semitone and 256th has steps of 0.4 cents everywhere; BF16 in Hz has steps of 8 there
+and loses it.
+
+"Softer", "more hesitant", "more longing" and "lingering" are decisions written down in
+`Feeling`. Nobody measured that they mean this.
+
+`performer.rs` takes the manner of one piece to another: vibrato, loudness through short
+and long notes, where strokes arrive, range. Read back from the other piece it is the
+same manner, and somebody who plays straight teaches no vibrato. Timing is not carried
+over, because without a score nobody can say what is rubato.
+
+## The rotor
+
+Vibrato can move like the corner of a Wankel rotor, `sin x + e sin 3x`. Up to e = 1/9 it
+turns twice a period, beyond that six times; φ⁻⁵ = 0.090 is the first golden power below.
+It is a control and not a finding. Recordings cannot answer yet whether violinists move
+like that: the lifter looks through a window of 85 ms, which leaves about a fifth of a
+movement at 16.5 Hz. With e = 0.09 and 15 cents that is 0.3 cents.
+
+The same window takes about an eighth off a vibrato of 5.5 Hz. The depths in the rows are
+what was heard, not corrected for it.
+
+## Angle and logarithm in eight bits each
+
+Tried on 400 pitches over 1000 looks of 10 ms. Turning by an angle of eight bits is exact
+only for the pitches that fit, one every 0.39 Hz. For the others the median error after
+ten seconds is 96 degrees, as good as no phase at all. With a step and a sum of sixteen
+bits it is 1.3 degrees, also when it is then read as eight. So eight bits are enough to
+keep a phase and not enough to turn it.
 
 ## The picture
 
@@ -153,5 +287,5 @@ OGAR and was not done here.
 **A performer who learns.** `manner.rs` measures and imitates. Claims about practice need
 the controls of the performer-memory contract (EXO-667).
 
-Also open: PSID and RSID files, lifting arbitrary programs in the browser, double
+Notation (MIDI, MusicXML) cannot be read yet; a recording can. Also open: PSID and RSID files, lifting arbitrary programs in the browser, double
 stops, measured bridge admittance of a real instrument.

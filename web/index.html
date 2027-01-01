@@ -39,6 +39,11 @@ h1 { margin: 0; font-size: clamp(54px, 11vw, 150px); line-height: .9; letter-spa
 #monitor { width: 100%; height: clamp(130px, 26vh, 260px); cursor: crosshair; }
 #play { font: 400 26px/1 Didot, "Bodoni 72", "Times New Roman", serif; min-width: 5.5ch; }
 #how, #where { font-variant-numeric: tabular-nums; color: var(--soft); font-size: 15px; }
+#facets { width: 100%; }
+#passes { display: flex; align-items: end; gap: 3px; height: 34px; }
+#passes i { width: 8px; background: rgb(240 233 220 / .35); }
+#passes .best { background: var(--gold); }
+#progress { color: var(--soft); font-size: 15px; }
 .fader { display: flex; align-items: center; gap: 10px; flex: 1 1 260px; max-width: 420px; }
 #trace { font: 13px ui-monospace, Menlo, Consolas, monospace; color: var(--soft); white-space: pre; overflow: hidden; }
 input[type=range] { accent-color: var(--gold); width: 100%; height: 28px; }
@@ -82,7 +87,7 @@ option { background: var(--night); }
     <button type="button" data-go="lab">Laboratory</button>
   </div>
 </section>
-<input type="file" id="file" accept="audio/*" hidden>
+<input type="file" id="file" accept="audio/*,.noderows" hidden>
 
 <section id="bar" hidden>
   <div id="name" aria-live="polite"></div>
@@ -91,9 +96,30 @@ option { background: var(--night); }
     <canvas id="monitor" aria-label="Spectrum of the recording with the line that is followed, and the strokes of the bow"></canvas>
     <div class="row"><strong id="play"></strong><span id="how"></span><span id="where" class="push"></span></div>
     <input id="strip" type="range" min="0" max="1" step="0.1" value="0" aria-label="Place in the recording">
+    <div id="lesson" class="row" hidden>
+      <button type="button" id="practise">Practise these eight seconds</button>
+      <span id="passes" aria-hidden="true"></span><span id="progress" aria-live="polite"></span>
+      <label class="row"><input id="before" type="checkbox"> As before practice</label>
+      <span id="figuresBox" class="row push" hidden>Figures that return <span id="figures" class="row"></span></span>
+    </div>
+    <div id="feelings" class="row" hidden>
+      <label class="fader">Softer <input type="range" min="0" max="100" value="0" data-feel></label>
+      <label class="fader">More hesitant <input type="range" min="0" max="100" value="0" data-feel></label>
+      <label class="fader">More longing <input type="range" min="0" max="100" value="0" data-feel></label>
+      <label class="fader">Lingering at the end <input type="range" min="0" max="100" value="0" data-feel></label>
+      <label class="fader">Vibrato like a rotor <input type="range" min="0" max="25" value="0" data-feel list="golden"> <output id="rotor">0</output></label>
+      <datalist id="golden"><option value="9"></option><option value="11"></option></datalist>
+    </div>
+    <div id="memory" class="row" hidden>
+      <button type="button" id="recall">Close the recording, play from memory</button>
+      <button type="button" id="save">Save what she knows</button>
+      <button type="button" id="carry">Starwake in this manner</button>
+      <label class="row push"><input id="showFacets" type="checkbox"> The note's facets</label>
+    </div>
+    <canvas id="facets" hidden aria-label="The thirty facets of the sounding note, twelve bytes each"></canvas>
     <div id="decks" class="row">
-      <label class="fader">Recording <input id="fade" type="range" min="0" max="100" value="50" aria-label="From the recording to Strada"> Strada</label>
-      <label class="row"><input id="split" type="checkbox"> Recording left, Strada right</label>
+      <label class="fader" id="fader">Recording <input id="fade" type="range" min="0" max="100" value="50" aria-label="From the recording to Strada"> Strada</label>
+      <label class="row" id="splitter"><input id="split" type="checkbox"> Recording left, Strada right</label>
       <span class="row">Strada uses
         <label class="row"><input type="radio" name="deck" value="bow" checked> Bow</label>
         <label class="row"><input type="radio" name="deck" value="wood"> Wood</label>

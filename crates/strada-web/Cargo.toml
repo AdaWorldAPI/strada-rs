@@ -10,4 +10,5 @@ publish.workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+lance-graph-contract.workspace = true
 strada.workspace = true

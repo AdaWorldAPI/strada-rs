@@ -10,11 +10,19 @@
 //! figure is handed to its later returns. Nothing general about playing is learned,
 //! only this passage; whether it helps is decided by a take with another seed.
 
+use crate::aperture::{Air, Sympathy};
+use crate::bow::{AHEAD, Bowing, Touch};
+use crate::ear::Ear;
+use crate::graph;
 use crate::lift::{HOP, LEAD, Sung, Track};
 use crate::observe::cents;
-use crate::sid::{Clock, Write};
-use crate::stage::{Mix, Stage};
+use crate::sid::{Clock, Registers, Write};
+use crate::stage::Body;
 use crate::{FRAME, RATE};
+use causal_edge::edge::InferenceType;
+use causal_edge::{CausalEdge64, CausalMask, Orientation, PlasticityState};
+use lance_graph_contract::canonical_node::NodeRow;
+use ndarray::hpc::audio::bowed::{BowFrame, Violin};
 
 /// What the hand has learned for one note.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -52,6 +60,17 @@ pub struct Passage {
     pub track: Track,
     /// Its notes.
     pub knots: Vec<Knot>,
+}
+
+/// What she played, heard by herself, and how the bow went.
+#[derive(Clone, Debug)]
+pub struct Take {
+    /// Samples at 48 kHz.
+    pub sound: Vec<f32>,
+    /// Heard with the ear that heard the recording.
+    pub track: Track,
+    /// The bow every 10 ms.
+    pub bow: Vec<BowFrame>,
 }
 
 /// Notes that have to agree before two figures are called the same.
@@ -117,6 +136,11 @@ impl Passage {
 
     /// The line with everything that was learned, as writes for one chip voice.
     pub fn tune(&self, clock: Clock) -> Vec<Write> {
+        self.track_to_play().tune(clock, 0)
+    }
+
+    /// The line with everything that was learned.
+    pub(crate) fn track_to_play(&self) -> Track {
         let mut sung = self.track.sung.clone();
         for s in &mut sung {
             s.stroke = false;
@@ -143,26 +167,43 @@ impl Passage {
                 }
             }
         }
-        Track { sung, picture: Vec::new() }.tune(clock, 0)
+        Track { sung, picture: Vec::new() }
     }
 
-    /// Play it with the bow and listen to the result.
-    pub fn play(&self, seed: u64) -> (Vec<[f32; 2]>, Track) {
-        let mut stage = Stage::new(Clock::Pal, seed);
-        for w in self.tune(Clock::Pal) {
-            stage.write(w);
-        }
-        stage.target = Mix { chip: [0.0; 3], bow: [1.0, 0.0, 0.0], room: 0.0, ..Mix::CHIP };
+    /// Play it with the bow and listen to the result. Hand, ear, violin and the air in
+    /// it, as on the stage, but without chip, room and the other two players.
+    pub fn play(&self, seed: u64) -> Take {
+        let writes = self.tune(Clock::Pal);
+        let mut next = writes.iter().peekable();
+        let (mut hand, mut ear) = (Bowing::new(Clock::Pal, 0, seed), Ear::default());
+        let mut violin = Violin::new(&Body::default().preset(1.0), seed + 10);
+        let (mut air, mut strings) = (Air::default(), Sympathy::default());
+        let (mut regs, touch) = (Registers::default(), Touch::default());
         let mut out = [[0.0; 2]; FRAME];
-        let ms = LEAD as usize + self.track.sung.len() * HOP * 1000 / RATE as usize;
-        let mut sound = Vec::with_capacity(ms * FRAME);
-        for _ in 0..ms {
-            stage.render(&mut out);
-            sound.extend(out);
+        let ms = LEAD + (self.track.sung.len() * HOP * 1000 / RATE as usize) as u64;
+        let mut sound = Vec::with_capacity(ms as usize * FRAME);
+        let mut bow = Vec::with_capacity(self.track.sung.len());
+        for t in 0..ms {
+            let soon = ((t + AHEAD + 1) as f64 * Clock::Pal.hz() / 1000.0) as u64;
+            while let Some(w) = next.next_if(|w| w.cycle < soon) {
+                regs.store(w.reg, w.value);
+            }
+            let frame = hand.step(&regs, violin.slips(), &touch, Some(ear.heard()));
+            if t >= LEAD && (t - LEAD).is_multiple_of(10) {
+                bow.push(frame);
+            }
+            violin.render(frame, &mut out);
+            let meant = hand.meant();
+            for s in &out {
+                let x = 0.5 * f64::from(s[0] + s[1]);
+                ear.hear(x, meant);
+                let y = x + air.run(x);
+                sound.push((y + 0.75 * strings.run(y)) as f32);
+            }
         }
         sound.drain(..LEAD as usize * FRAME);
-        let mono: Vec<f32> = sound.iter().map(|s| 0.5 * (s[0] + s[1])).collect();
-        (sound, Track::of(&mono))
+        let track = Track::of(&sound);
+        Take { sound, track, bow }
     }
 
     /// Compare a take with the recording. Returns the mean distance over all looks
@@ -224,15 +265,25 @@ impl Passage {
 
     /// How far a take with this seed is from the recording, without learning from it.
     pub fn distance(&self, seed: u64) -> f32 {
-        self.compare(&self.play(seed).1).0
+        self.compare(&self.play(seed).track).0
+    }
+
+    /// How far a take of something else is from this recording.
+    pub fn against(&self, take: &Take) -> f32 {
+        self.compare(&take.track).0
     }
 
     /// One pass: play, listen, adjust every note. Returns the distance before the
     /// adjustment. `hand_on` gives what was learned to later returns of a figure that
     /// were not practised yet.
     pub fn practise(&mut self, seed: u64, hand_on: bool) -> f32 {
+        self.lesson(seed, hand_on).0
+    }
+
+    /// The same, and what was wrong at each note.
+    fn lesson(&mut self, seed: u64, hand_on: bool) -> (f32, Vec<Memory>) {
         const STEP: f32 = 0.5;
-        let (distance, notes) = self.compare(&self.play(seed).1);
+        let (distance, notes) = self.compare(&self.play(seed).track);
         for (k, (wrong, off)) in self.knots.iter_mut().zip(&notes) {
             k.off = *off;
             let m = &mut k.memory;
@@ -255,7 +306,118 @@ impl Passage {
                 }
             }
         }
-        distance
+        (distance, notes.into_iter().map(|(wrong, _)| wrong).collect())
+    }
+}
+
+/// Somebody who practises, keeps the best state, and is not fooled by a lucky take:
+/// what counts is the mean of takes that nothing was learned from.
+///
+/// For every note and each of its three corrections she keeps a causal edge: this note,
+/// this change of the hand, this outcome. Whether the error shrank in the next take is
+/// evidence, pooled by NARS revision. The edges are a record: taking larger steps where
+/// a correction had proved itself was tried and brought nothing.
+#[derive(Clone, Debug)]
+pub struct Coach {
+    passage: Passage,
+    best: Passage,
+    /// Distance of the best state so far.
+    pub distance: f32,
+    take: Take,
+    wrong: Vec<Memory>,
+    why: Vec<[CausalEdge64; 3]>,
+    passes: Vec<[u8; 12]>,
+    pass: usize,
+}
+
+/// Errors below these, in cents, dB and ms, prove nothing.
+const PROOF: [f32; 3] = [3.0, 1.0, 10.0];
+
+fn errors(m: &Memory) -> [f32; 3] {
+    [m.cents / PROOF[0], m.level / PROOF[1], m.start / PROOF[2]]
+}
+
+/// A distance as a byte; 0 is kept for "not heard".
+fn mark(off: f32) -> u8 {
+    1 + (off * 127.0).min(254.0) as u8
+}
+
+impl Coach {
+    /// Judge the plain hand first.
+    pub fn new(passage: Passage) -> Self {
+        let (distance, take, off) = Self::judge(&passage);
+        let edge = |k: &Knot, what: u8| {
+            let unknown = CausalEdge64::pack_v2(
+                k.midi.round() as u8,
+                what,
+                0,
+                128,
+                0,
+                CausalMask::PO,
+                Orientation::default(),
+                PlasticityState::ALL_HOT,
+            );
+            unknown.with_inference_mantissa(InferenceType::Intervention.to_mantissa())
+        };
+        let why = passage.knots.iter().map(|k| [1, 2, 3].map(|what| edge(k, what))).collect();
+        let passes = off.iter().map(|o| core::array::from_fn(|i| if i == 0 { mark(*o) } else { 0 })).collect();
+        Coach { best: passage.clone(), passage, distance, take, wrong: Vec::new(), why, passes, pass: 0 }
+    }
+
+    fn judge(p: &Passage) -> (f32, Take, Vec<f32>) {
+        let (one, two) = (p.play(9001), p.play(9002));
+        let (a, b) = (p.compare(&one.track), p.compare(&two.track));
+        let off = a.1.iter().zip(&b.1).map(|(x, y)| 0.5 * (x.1 + y.1)).collect();
+        (0.5 * (a.0 + b.0), one, off)
+    }
+
+    /// One more pass. Returns the distance it reached, kept or not.
+    pub fn pass(&mut self) -> f32 {
+        self.pass += 1;
+        let (_, wrong) = self.passage.lesson(self.pass as u64, false);
+        for (i, now) in wrong.iter().enumerate() {
+            let now = errors(now);
+            if let Some(before) = self.wrong.get(i).map(errors) {
+                for c in 0..3 {
+                    if before[c].abs() > 1.0 {
+                        let e = &mut self.why[i][c];
+                        let mut seen = *e;
+                        seen.set_frequency(f32::from(u8::from(now[c].abs() < before[c].abs())));
+                        seen.set_confidence(0.5);
+                        *e = e.revision(seen);
+                        e.set_o_idx((now[c].abs() * 16.0).min(255.0) as u8);
+                    }
+                }
+            }
+        }
+        self.wrong = wrong;
+        let (now, take, off) = Self::judge(&self.passage);
+        for (p, o) in self.passes.iter_mut().zip(off) {
+            if let Some(p) = p.get_mut(self.pass) {
+                *p = mark(o);
+            }
+        }
+        if now < self.distance {
+            self.distance = now;
+            self.best = self.passage.clone();
+            self.take = take;
+        }
+        now
+    }
+
+    /// The best state.
+    pub fn best(&self) -> &Passage {
+        &self.best
+    }
+
+    /// The best state as a graph, with how it was played and what was learned.
+    pub fn graph(&self) -> Vec<NodeRow> {
+        let mut rows = graph::rows(&self.best);
+        for (i, row) in rows.iter_mut().skip(1).enumerate() {
+            graph::played(row, &self.best.knots[i], &self.take);
+            graph::learned(row, &self.best.knots[i], &self.why[i], &self.passes[i]);
+        }
+        rows
     }
 }
 

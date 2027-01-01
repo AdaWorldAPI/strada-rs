@@ -81,14 +81,51 @@ function workletMain() {
 
 // Listen to a whole recording, away from the page.
 function lifterMain() {
-  onmessage = ({ data: { binary, pcm } }) => {
-    const w = new WebAssembly.Instance(new WebAssembly.Module(binary)).exports;
+  let w;
+  const of = (Kind, at, length) => new Kind(w.memory.buffer, at, length).slice();
+  onmessage = ({ data: { binary, pcm, at, moments } }) => {
+    // the sound around some of the notes, for what only the sound can say
+    if (moments) {
+      const n = moments.length / 9600,
+        to = w.moment();
+      for (let i = 0; i < n; i++) {
+        new Float32Array(w.memory.buffer, to, 9600).set(moments.subarray(9600 * i, 9600 * (i + 1)));
+        w.attend(at + i);
+      }
+      return postMessage({ at, rows: of(Uint8Array, w.rows_at() + 512 * at, 512 * n) });
+    }
+    w = new WebAssembly.Instance(new WebAssembly.Module(binary)).exports;
     const to = w.desk(pcm.length);
     new Float32Array(w.memory.buffer, to, pcm.length).set(pcm);
     for (let done = 0; done < 1; postMessage({ done })) done = w.lift();
-    const n = w.looks(),
-      of = (Kind, at, length) => new Kind(w.memory.buffer, at, length).slice();
-    postMessage({ n, lanes: of(Float32Array, w.lanes(), 4 * n), picture: of(Uint8Array, w.picture(), 120 * n), writes: of(Float64Array, w.registers_at(), w.registers()) });
+    const n = w.looks();
+    postMessage({
+      n,
+      lanes: of(Float32Array, w.lanes(), 4 * n),
+      sure: of(Uint8Array, w.sure(), n),
+      picture: of(Uint8Array, w.picture(), 120 * n),
+      writes: of(Float64Array, w.registers_at(), w.registers()),
+      rows: of(Uint8Array, w.rows_at(), 512 * w.rows()),
+    });
+  };
+}
+
+// Practise a passage, pass after pass, and report every one.
+function coachMain() {
+  onmessage = ({ data: { binary, lanes, passes } }) => {
+    const w = new WebAssembly.Instance(new WebAssembly.Module(binary)).exports;
+    const at = w.passage(lanes.length / 4); // may move the memory, so ask before looking at it
+    new Float32Array(w.memory.buffer, at, lanes.length).set(lanes);
+    const tell = (pass, distance) =>
+      postMessage({
+        pass,
+        distance,
+        writes: new Float64Array(w.memory.buffer, w.registers_at(), w.registers()).slice(),
+        rows: new Uint8Array(w.memory.buffer, w.rows_at(), 512 * w.rows()).slice(),
+      });
+    tell(0, w.meet());
+    for (let i = 1; i <= passes; i++) tell(i, w.practise());
+    postMessage({ over: true });
   };
 }
 
