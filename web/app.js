@@ -73,6 +73,8 @@ let goal = null,
   pulse = false;
 function fly() {
   let guard = 0;
+  // the hand needs its bytes 30 ms early; whoever comes close to that starts earlier
+  if (world.frames > 20 && world.frames * 20 * 0.99755 < sound.horizon() - 1000 * sound.slack - 40) sound.slack = Math.min(0.2, sound.slack + 0.01);
   while (sound.looks.length && world.frames * 20 * 0.99755 < sound.horizon() && guard++ < 12) {
     let joy = 0;
     for (const k of keys) joy |= KEY[k] || 0;

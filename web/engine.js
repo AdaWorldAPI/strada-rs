@@ -126,6 +126,7 @@ class Sound {
     this.id = 0;
     this.length = 0;
     this.playing = false;
+    this.slack = 0; // more notice for a live piece on a machine that is often late
     this.onlook = () => {};
   }
   async open() {
@@ -251,7 +252,7 @@ class Sound {
   horizon() {
     const l = this.looks.at(-1);
     if (!l) return 150;
-    const ahead = this.worker ? this.lead + 0.1 : 0.03;
+    const ahead = this.worker ? this.lead + 0.1 : 0.03 + this.slack;
     return l.look[0] * 1000 + (this.ctx.currentTime - l.at + ahead) * 1000 + 45;
   }
   // render what was played once more and hand back a WAV file
@@ -273,7 +274,10 @@ class Sound {
         v.setUint32(40, n, true);
         done(new Blob([v, data.pcm], { type: "audio/wav" }));
       };
-      const ms = Math.min(this.length > 0 ? this.length : 6e5, Math.max(1000, this.ms() | 0)) - this.from;
+      // up to the last report, a time of the stage; what the browser believes about its
+      // own latency changes from call to call
+      const end = Math.round((this.looks.at(-1)?.look[0] ?? 1) * 1000);
+      const ms = Math.max(1000, Math.min(this.length > 0 ? this.length : 6e5, end) - this.from);
       w.postMessage({ binary: this.binary });
       w.postMessage({ take: { start: [this.piece, this.seed, this.from], deeds: this.deeds, ms } });
     });

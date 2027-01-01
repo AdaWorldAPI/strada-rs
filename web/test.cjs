@@ -24,6 +24,8 @@ const tests = {
     await page.mouse.up();
     assert(heard[0] > 0.3, `the listener did not move: ${[...heard]}`);
     await page.click("#pause");
+    await page.waitForFunction(() => sound.ctx.state === "suspended");
+    await wait(200); // the last report may still be on its way
     const still = await clock();
     await wait(300);
     assert.deepEqual(await clock(), still);
@@ -44,6 +46,7 @@ const tests = {
       await act(1, DO.openings, 1, 0, 0);
       await act(2, DO.touch, 1.6, 1, -0.02);
       await pause(true);
+      await new Promise((r) => setTimeout(r, 200)); // the last report
       const sum = async () => {
         const file = await sound.again(() => {});
         const b = new Int16Array((await file.arrayBuffer()).slice(44));
@@ -104,9 +107,14 @@ const tests = {
     await page.click('#title [data-go="game"]');
     await page.evaluate(() => (($("machine").value = 100), $("machine").oninput()));
     await page.waitForFunction(() => sound.ms() > 2500, null, { timeout: 30000 });
-    const r = await page.evaluate(() => ({ slips: sound.looks.at(-1).look[20], loud: Math.max(...sound.looks.map((l) => l.look[21])), lead: world.frames * 19.95 - sound.ms() }));
+    const r = await page.evaluate(() => ({ slips: sound.looks.at(-1).look[20], loud: Math.max(...sound.looks.map((l) => l.look[21])) }));
     assert(r.slips > 200 && r.loud > 0.01, JSON.stringify(r));
-    assert(r.lead > 31, "the bow was told too late: " + r.lead);
+    // notes arrive in time, on a slow machine after it has learned to start earlier
+    await page.waitForFunction(
+      () => ((self.early ??= []).push(world.frames * 19.95 - sound.ms() > 31), early.length > 40 && early.slice(-40).every(Boolean)),
+      null,
+      { timeout: 30000, polling: 50 },
+    );
   },
 
   async "it fits a phone"(page) {
