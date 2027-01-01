@@ -6,7 +6,7 @@ FROM rust:1-bookworm AS server
 RUN apt-get update && apt-get install -y --no-install-recommends protobuf-compiler && rm -rf /var/lib/apt/lists/*
 # lance-graph looks for ndarray beside itself. The same revisions as in Cargo.toml.
 RUN git init -q /lance-graph && cd /lance-graph && git fetch -q --depth 1 https://github.com/AdaWorldAPI/lance-graph a7fb593e906f53b3f8f64e6b66544a63bd9c587a && git checkout -q FETCH_HEAD
-RUN git init -q /ndarray && cd /ndarray && git fetch -q --depth 1 https://github.com/AdaWorldAPI/ndarray b4e98a9eb3f8e3ea2b6492f21cf615a47177fd1b && git checkout -q FETCH_HEAD
+RUN git init -q /ndarray && cd /ndarray && git fetch -q --depth 1 https://github.com/AdaWorldAPI/ndarray 4b56b64b2de862ec85b90ef763f283d04c53cac7 && git checkout -q FETCH_HEAD
 WORKDIR /strada/server
 COPY rust-toolchain.toml /strada/
 COPY server/ ./
