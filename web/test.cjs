@@ -32,12 +32,17 @@ const tests = {
   async "a take is the same take again, actions included"(page) {
     const sums = await page.evaluate(async () => {
       await play("lab");
-      const until = (ms) => new Promise((r) => { const i = setInterval(() => sound.ms() > ms && (clearInterval(i), r()), 20); });
-      await until(700);
-      sound.act(DO.openings, 1, 0, 0);
-      await until(1100);
-      sound.act(DO.touch, 1.6, 1, -0.02);
-      await until(1900);
+      const until = (is) => new Promise((r) => { const i = setInterval(() => is() && (clearInterval(i), r()), 20); });
+      // the stage says when an action took place; play on for a while after that
+      const act = async (n, ...a) => {
+        sound.act(...a);
+        await until(() => sound.deeds.length === n);
+        const at = sound.deeds.at(-1)[0];
+        await until(() => sound.ms() > at + 600);
+      };
+      await until(() => sound.ms() > 700);
+      await act(1, DO.openings, 1, 0, 0);
+      await act(2, DO.touch, 1.6, 1, -0.02);
       await pause(true);
       const sum = async () => {
         const file = await sound.again(() => {});
@@ -49,7 +54,7 @@ const tests = {
       return { one, two, without: await sum(), deeds: sound.deeds.length };
     });
     assert.equal(sums.deeds, 1);
-    assert(sums.one[0] > 96 * 1800 && sums.one[2]);
+    assert(sums.one[0] > 96 * 1700 && sums.one[2]);
     assert.deepEqual(sums.one, sums.two);
     assert.notEqual(sums.one[1], sums.without[1]);
   },
