@@ -679,6 +679,6 @@ Concerts are MIDI files of Mutopia's public domain editions, put on the page by
 Mozart's Rondo alla Turca. The Toccata and Fugue, the Mountain King and the Prelude are whole, the others are beginnings, and the last chord of
 BWV 1047 is held. Chords are dealt to eight lines, so the thickest lose a tone.
 
-The Toccata and Fugue has 143 bars and lasts about nine minutes. Its runs and triplets need 24 steps a
+The Toccata and Fugue has 143 bars and lasts eight and a half minutes. Its runs and triplets need 24 steps a
 beat; the tracker shows every third. Stops and tempo change at 29 places (`score::TOCCATA`).
 Bach left neither, so that is a reading and not a source.
