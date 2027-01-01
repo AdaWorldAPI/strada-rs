@@ -77,6 +77,17 @@ The last row is the price: it strays over the edge now and then. The states were
 they were, so there the old hand and the golden violin stay. The solo draws its bow faster
 than before, as in the states, and came to −21.6 dB with 95 %.
 
+**Two long tones** show every roughness. With the new body and the learning hand the lower
+string of "The comma" slipped twice a period in 33 % of the moments, before in 12 %, and
+there was 5 dB more noise between 2 and 5 kHz. Two cellos play it now, at home at 220 Hz,
+with a slower bow: 96 % once a period. The chip beside them is at 0.15 instead of 0.5.
+
+**A bear that played like a hummingbird.** The game gives its bass four notes a second,
+200 ms each, and a cello turned its bow for every one. Below 75 Hz its string needs longer
+than that to fall into its swing, with any force. Now four notes go on one long bow that
+stays on the string through the gaps, light and far from the bridge: 68 % of the moments
+once a period over several tries, where it was 36. The lowest tones are still rough.
+
 **The body.** Once the string is locked its overtones are given; what is heard of them is
 up to the wood. ndarray's golden violin on earthy ground, with the low resonances made
 broad (one at 533 Hz made a single C roar by 8 dB), a hill an octave wide around 2.7 kHz,

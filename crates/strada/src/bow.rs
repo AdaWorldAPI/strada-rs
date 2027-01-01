@@ -56,6 +56,11 @@ impl Default for Touch {
     }
 }
 
+/// How long a [`Bowing::bear`] carries its bow through silence, in ms, and how many notes
+/// it adds to the first on one bow.
+const GAP: u64 = 70;
+const WALK: u32 = 3;
+
 /// Semitones above A1 that a hand keeps apart.
 const TONES: usize = 72;
 /// By how much the bow weighs more at the frog, and less at the tip.
@@ -167,6 +172,12 @@ pub struct Bowing {
     gave: u64,
     /// What it has learnt, see [`Bowing::ease`].
     knows: Muscle,
+    /// Plays a quick bass as a heavy animal walks: four notes on one long bow that stays
+    /// on the string through the gaps between them, light, without a bite, and far from the bridge. A thick
+    /// string needs longer to fall into its swing than such notes last.
+    pub bear: bool,
+    /// Milliseconds since the chip closed the note, and notes on this bow after the first.
+    gap: (u64, u32),
     /// Whether it learns, and feels the weight of its bow. Without, every tone gets the
     /// same force for its speed.
     pub learns: bool,
@@ -254,6 +265,12 @@ pub fn flowing_force(hz: f64, string: f64, speed: f64, contact: f64) -> f64 {
     0.36 * (440.0 / hz).powf(0.3) * 2.0 * string * speed.abs() / (0.52 * contact)
 }
 
+/// Share of the usual force at which a cello's string holds its swing far from the
+/// bridge, measured: less than all of it on the lowest, a little more from D3 on.
+fn light(hz: f64) -> f64 {
+    (0.8 + 0.4 * (hz / 75.0).log2()).clamp(0.8, 1.2)
+}
+
 impl Bowing {
     /// A player for one voice of the chip. The seed is the player's character.
     pub fn new(clock: Clock, voice: usize, seed: u64) -> Self {
@@ -278,6 +295,8 @@ impl Bowing {
             pushing: 0.0,
             gave: 0,
             knows: Muscle::default(),
+            bear: false,
+            gap: (0, 0),
             learns: true,
             string: 0.37,
             on: None,
@@ -412,7 +431,18 @@ impl Bowing {
         let cycles = (self.clock.hz() / 1000.0) as u32;
         self.env.advance(cycles, gate, ad, sr);
         let word = regs.word(v);
+        let mut gate = gate;
+        if self.bear {
+            if gate {
+                self.gap.1 += u32::from(self.gate && self.gap.0 > 0);
+                self.gap.0 = 0;
+            } else {
+                self.gap.0 += 1;
+                gate = self.gate && self.gap.0 < GAP && self.gap.1 < WALK;
+            }
+        }
         if gate && !self.gate {
+            self.gap.1 = 0;
             self.strike(true);
         }
         if !gate && self.gate {
@@ -485,7 +515,8 @@ impl Bowing {
 
         let pulse = if control & 0x40 != 0 { 0.05 * (regs.width(v) - 0.5) } else { 0.0 };
         let bright = if regs.0[23] & (1 << v) != 0 { 0.030 * (regs.cutoff() - 0.5) } else { 0.0 };
-        self.place.go(0.165 - 0.030 * (level - 0.5) + pulse - bright + touch.contact, 0.060);
+        let far = if self.bear { 0.035 } else { 0.0 };
+        self.place.go(0.165 + far - 0.030 * (level - 0.5) + pulse - bright + touch.contact, 0.060);
         // the bow stays where it is on the violin; of a stopped string that is a larger part
         let contact = (self.place.step().clamp(0.08, 0.22) * stop).min(0.28);
 
@@ -502,8 +533,11 @@ impl Bowing {
         let along = (self.used / HAIR).clamp(0.0, 1.0);
         let frog = if self.dir > 0.0 { 1.0 - 2.0 * along } else { 2.0 * along - 1.0 };
         let own = if self.learns { FROG * frog } else { 0.0 };
-        let press =
-            knows * (1.0 + own) * weight * flowing_force(hz, self.string, paced, contact) * (1.0 + self.pushing);
+        let press = knows
+            * (1.0 + own)
+            * weight
+            * flowing_force(hz, self.string, paced, contact)
+            * if self.bear { light(hz) } else { 1.0 + self.pushing };
         self.ms += 1;
         BowFrame {
             pitch_hz: hz as f32,
@@ -585,6 +619,35 @@ mod tests {
         assert!(f[1400].force < 0.01);
         let tail = rms(&y[48 * 2400..]);
         assert!(tail < 0.05 * rms(&y[48 * 500..48 * 700]));
+    }
+
+    #[test]
+    fn a_bear_walks_on_one_bow_where_a_hummingbird_turns_at_every_note() {
+        // eight notes of 200 ms with 40 ms between them, as the game writes its bass
+        let turns = |bear: bool| {
+            let mut regs = Registers::default();
+            let mut hand = Bowing::new(Clock::Pal, 0, 11);
+            (hand.size, hand.bear) = (Size::Cello, bear);
+            for (r, v) in [(5, 0x12), (6, 0x89), (24, 13)] {
+                regs.store(r, v);
+            }
+            let (mut turns, mut rests, mut was) = (0, 0, 0.0);
+            for ms in 0..8 * 240 {
+                if ms % 240 == 0 {
+                    let word = Clock::Pal.word([110.0, 146.8][ms / 240 % 2]);
+                    regs.store(0, word as u8);
+                    regs.store(1, (word >> 8) as u8);
+                }
+                regs.store(4, if ms % 240 < 200 { 0x11 } else { 0x10 });
+                let speed = f64::from(hand.step(&regs, 0, &Touch { sway: 0.0, ..Touch::default() }, None).speed);
+                turns += usize::from(speed * was < 0.0);
+                rests += usize::from(ms > 400 && speed.abs() < 0.1);
+                was = speed;
+            }
+            (turns, rests)
+        };
+        let (bird, bear) = (turns(false), turns(true));
+        assert!(bird.0 >= 6 && bear.0 == 1 && bear.1 * 3 < bird.1, "{bird:?} {bear:?}");
     }
 
     #[test]
