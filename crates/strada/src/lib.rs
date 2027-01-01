@@ -18,6 +18,7 @@ pub mod lift;
 pub mod manner;
 pub mod motion;
 pub mod observe;
+pub mod passage;
 pub mod room;
 pub mod sid;
 pub mod stage;
