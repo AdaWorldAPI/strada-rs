@@ -38,6 +38,7 @@ function enter(next) {
   forget();
   mode = next;
   document.body.dataset.mode = mode;
+  awake(); // what had faded out is there again
   document.body.classList.remove("bare");
   show("title", false);
   show("bar", true);

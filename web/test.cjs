@@ -307,6 +307,8 @@ const tests = {
       }
     }
     // the desk: all of it on one screen, a part at a time, water above, menu below
+    // whoever watched the water until the controls went finds them again at the desk
+    await page.waitForFunction(() => document.body.classList.contains("idle"), null, { timeout: 20000 });
     await page.evaluate(fiddler);
     await page.waitForFunction(() => desk.lanes && !desk.student, null, { timeout: 60000 });
     for (const name of ["Practise", "Memory", "Facets", "Mix"]) {
