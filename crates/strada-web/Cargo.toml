@@ -1,0 +1,13 @@
+[package]
+name = "strada-web"
+description = "The stage as a WebAssembly module for an AudioWorklet."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+strada.workspace = true

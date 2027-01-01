@@ -1,0 +1,24 @@
+[workspace]
+resolver = "3"
+members = ["crates/strada", "crates/strada-cli", "crates/strada-web"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+# The instrument. Pinned so that a seed keeps its sound.
+ndarray = { git = "https://github.com/AdaWorldAPI/ndarray", rev = "0c1a0490f54a8dbc4d0c2784d9ea3485f95f37d3", default-features = false, features = ["std"] }
+strada = { path = "crates/strada" }
+
+[profile.release]
+lto = "thin"
+opt-level = 3
+strip = true
+
+# The sound is rendered in tests too. Unoptimised, that takes minutes.
+[profile.dev]
+opt-level = 2
+debug = 0

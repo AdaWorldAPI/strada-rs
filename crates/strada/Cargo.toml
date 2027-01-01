@@ -1,0 +1,10 @@
+[package]
+name = "strada"
+description = "SID register streams performed by a chip, a bow and a wooden body."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+ndarray.workspace = true
