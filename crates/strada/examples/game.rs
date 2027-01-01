@@ -8,9 +8,12 @@ fn main() -> std::io::Result<()> {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let raw = std::fs::read(&a[0])?;
     let n: Vec<f64> = raw.as_chunks::<8>().0.iter().map(|b| f64::from_le_bytes(*b)).collect();
-    for (on, state) in [(false, None), (true, None)].into_iter().chain(STATES.iter().map(|s| (true, Some(s)))) {
+    // as written, freely, and in a state if its number is given
+    let state = a.get(2).and_then(|k| STATES.get(k.parse::<usize>().ok()?));
+    for (on, state) in [(false, None), (true, state)] {
         let mut s = Stage::new(Clock::Pal, 7);
-        s.target = Mix { chip: [0.0; 3], bow: [1.0; 3], ..Mix::CHIP };
+        s.target = Mix { chip: [0.0; 3], bow: [1.0, 0.8, 0.7], room: 0.8, ..Mix::CHIP };
+        s.hand_over(2, strada::bow::Size::Cello);
         s.improvise(on, state);
         for &[cycle, reg, value] in n.as_chunks::<3>().0 {
             s.write(Write { cycle: cycle as u64, reg: reg as u8, value: value as u8 });

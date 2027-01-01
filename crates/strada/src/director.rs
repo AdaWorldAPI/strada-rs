@@ -5,7 +5,7 @@
 //! performance and replay it sample by sample. This is the shape of A2UI's
 //! `ActionInvoke` (behaviour by address, never a handler), kept free of its crates.
 
-use crate::bow::{D, G};
+use crate::bow::{D, G, Size};
 use crate::circle::Fifths;
 use crate::compose::compose;
 use crate::ear::Listens;
@@ -164,6 +164,10 @@ impl Director {
         if matches!(piece, Piece::Strings | Piece::StringsClosed) {
             stage.strings = [None, Some(G), Some(D)];
         }
+        if piece == Piece::Live {
+            // the game's third voice goes down to 55 Hz
+            stage.hand_over(2, Size::Cello);
+        }
         let length = tune.map_or(u64::MAX, |t| (t.seconds() * 1000.0) as u64);
         Director { stage, piece, held: Held::default(), length }
     }
@@ -262,12 +266,12 @@ impl Director {
                 ..Mix::CHIP
             },
             Piece::Comma | Piece::Unison | Piece::Strings | Piece::StringsClosed => {
-                Mix { chip: [0.5; 3], bow: [0.0, 1.0, 1.0], room: 0.4, world: 1.0, ..Mix::CHIP }
+                Mix { chip: [0.5; 3], bow: [0.0, 1.0, 1.0], room: 0.8, world: 1.0, ..Mix::CHIP }
             }
             Piece::State(_) => Mix {
                 chip: [0.0; 3],
                 bow: [1.0, 0.75, 0.8],
-                room: 0.6,
+                room: 1.4,
                 world: 1.0,
                 scene: Scene { spread: 6.0, ..Scene::default() },
                 ..Mix::CHIP
@@ -383,5 +387,27 @@ mod tests {
         let (same, two) = (depth(Piece::Comma, 220.0), depth(Piece::Strings, D.open));
         assert!(same[0] > 0.4 && same[1] > 0.3, "{same:?}");
         assert!(two[0] > 0.4 && two[1] < 0.1, "{two:?}");
+    }
+
+    #[test]
+    fn the_games_bass_is_a_cello() {
+        let mut d = Director::new(Piece::Live, 7);
+        let word = Clock::Pal.word(82.4);
+        for (reg, value) in [(24, 15), (14, word as u8), (15, (word >> 8) as u8), (19, 0x12), (20, 0xF8), (18, 0x21)] {
+            d.write(Write { cycle: 40_000, reg, value });
+        }
+        d.act(Action::Levels as usize, 0.0, 0.0, 1.0);
+        let mut out = [[0.0; 2]; FRAME];
+        let x: Vec<f64> = (0..1_500)
+            .flat_map(|_| {
+                d.render(&mut out);
+                out.map(|s| f64::from(s[0]))
+            })
+            .collect();
+        // E2 sounds where it is written: its partials are there, and tones between are not
+        let at = |hz: f64| crate::observe::partial(&x[24_000..], hz).norm();
+        for k in [1.0, 3.0] {
+            assert!(at(82.4 * k) > 8.0 * at(82.4 * (k + 0.5)), "partial {k}");
+        }
     }
 }

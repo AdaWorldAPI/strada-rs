@@ -35,6 +35,7 @@ try {
 // ---- pieces
 
 function enter(next) {
+  forget();
   mode = next;
   document.body.dataset.mode = mode;
   document.body.classList.remove("bare");
@@ -356,8 +357,38 @@ sound.onlook = (at, look, left, right) => {
     sound.onfirst?.(at, look);
     sound.onfirst = null;
     desk.receive(at, look, left, right);
-  } else water?.remember(at, look);
+  } else {
+    water?.remember(at, look);
+    attend(left, right);
+  }
 };
+
+// ---- what the sound resembles, in the words of the archive
+const attention = (() => {
+  const w = new WebAssembly.Instance(new WebAssembly.Module(sound.binary)).exports;
+  const [at, size] = [w.labels_at(), w.labels()]; // may move the memory, so first
+  const names = new TextDecoder().decode(new Uint8Array(w.memory.buffer, at, size)).split("\n");
+  return { w, names, into: w.attentive(), blocks: 0 };
+})();
+const KEYS = "C C♯ D E♭ E F F♯ G A♭ A B♭ B".split(" ");
+const MODES = ["Lydian", "Ionian", "Mixolydian", "Dorian", "Aeolian", "Phrygian"];
+function forget() {
+  attention.into = attention.w.attentive();
+  attention.blocks = 0;
+  $("hears").textContent = "";
+}
+function attend(left, right) {
+  const { w, names } = attention;
+  const pcm = new Float32Array(w.memory.buffer, attention.into, 480);
+  for (let i = 0; i < 480; i++) pcm[i] = 0.5 * (left[i] + right[i]);
+  w.notice();
+  // the first seconds say little
+  if (++attention.blocks < 300 || attention.blocks % 50) return;
+  const at = w.reading();
+  const [any, home, mode, sure, ...near] = new Float32Array(w.memory.buffer, at, 7);
+  const tone = `home on ${KEYS[home]}, ${sure > 0.05 ? MODES[mode] : "no clear mode"}`;
+  $("hears").textContent = any ? `Sounds like: ${tone}. Near: ${near.filter(Boolean).map((n) => names[n - 1]).join(" · ")}` : "";
+}
 
 // ---- numbers
 

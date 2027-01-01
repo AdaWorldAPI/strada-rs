@@ -66,7 +66,8 @@ dt { color: var(--soft); } dd { margin: 0; text-align: end; }
 #seed { width: 7em; min-height: 40px; background: none; border: 1px solid var(--line); padding: 4px 8px; }
 select { min-height: 44px; padding: 6px 10px; background: rgb(7 10 18 / .55); border: 1px solid var(--line); border-radius: 2px; }
 option { background: var(--night); }
-#bar, #name { transition: opacity .6s; }
+#hears { font-size: 13px; line-height: 1.35; opacity: .75; max-width: 34em; pointer-events: none; }
+#bar, #name, #hears { transition: opacity .6s; }
 .idle { cursor: none; }
 .idle #bar { opacity: 0; pointer-events: none; }
 .idle #bar > * { pointer-events: none; }
@@ -89,6 +90,7 @@ option { background: var(--night); }
   #lesson { min-height: 96px; align-content: start; }
   #feelings { gap: 0 14px; }
   #feelings .fader { flex: 1 1 40%; flex-direction: column; align-items: start; gap: 0; font-size: 14px; }
+  body[data-mode=music] #hears { display: none; }
   #bar[data-tab=mix] [data-in]:not([data-in=mix]), #bar[data-tab=practise] [data-in]:not([data-in=practise]),
   #bar[data-tab=memory] [data-in]:not([data-in=memory]), #bar[data-tab=facets] [data-in]:not([data-in=facets]) { display: none; }
   nav #menu { display: block; margin-inline-start: auto; }
@@ -117,6 +119,7 @@ option { background: var(--night); }
 
 <section id="bar" data-tab="mix" hidden>
   <div id="name" aria-live="polite"></div>
+  <div id="hears"></div>
   <div id="acts" hidden></div>
   <div id="desk" hidden>
     <canvas id="monitor" aria-label="Spectrum of the recording with the line that is followed, and the movement of Strada's bow"></canvas>

@@ -232,6 +232,8 @@ const tests = {
     await page.waitForFunction(() => sound.looks.at(-1)?.look[0] > 2 && sound.length > 30000, null, { timeout: 60000 });
     const r = await page.evaluate(() => ({ name: $("name").textContent, loud: Math.max(...sound.looks.map((l) => l.look[21])), third: Math.max(...sound.looks.map((l) => l.look[61])), options: $("state219").options.length }));
     assert(/slow burn/.test(r.name) && r.loud > 0.01 && r.third > 0.005 && r.options === 11, JSON.stringify(r));
+    // somebody listens and says what it resembles
+    await page.waitForFunction(() => /home on .+ Near: .+ · .+/.test($("hears").textContent), null, { timeout: 90000 });
     await page.evaluate(() => $("varied").onclick());
     await page.waitForFunction(() => sound.looks.at(-1)?.look[0] < 2 && sound.seed === 8, null, { timeout: 60000 });
     // the same states for what she plays from memory: dials that can be seen and moved

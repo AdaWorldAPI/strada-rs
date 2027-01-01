@@ -25,6 +25,7 @@ pub mod observe;
 pub mod passage;
 pub mod performer;
 pub mod qualia;
+pub mod reader;
 pub mod recall;
 pub mod room;
 pub mod sid;

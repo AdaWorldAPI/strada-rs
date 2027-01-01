@@ -180,6 +180,23 @@ note 0.2 s long, equally loud, without vibrato, with a gap of 0.04 s. `improvise
 and shades that line as it arrives and adds a second violin in the gaps. It has nothing
 learned; it knows only what was sent so far.
 
+## A cello for the bass
+
+The game's third voice goes down to 55 Hz. The violin model was bowed at those pitches and
+only scratched. Moved up by octaves and bound in pairs, the whole game was 7 dB less noisy
+between its partials. A violin now plays what lies under its G string an octave or more higher, and the third voice of the
+game has ndarray's cello. Its strings share the bridge, so a note that an open string knows
+swells, and it goes on after the stroke. It is scaled from the violin by rule and was not
+compared with a real one. Measurements are in ndarray's pull request 493.
+
+## On headphones
+
+On headphones the sound was flat. The pieces had a correlation of 0.90 between left and
+right, and a listening example of the states, rendered without the room, 0.99. A phone
+may hide that with its own processing; that was not measured. Now the second player sits to
+the left and the third to the right, heard 0.35 ms later by the far ear, and the room is
+louder: 0.46 for the states.
+
 ## Musical states
 
 `qualia.rs` takes eleven of the 219 named states of lance-graph: coordinates from its
@@ -216,6 +233,20 @@ Three facts about the archive itself:
   the mean is 0.28 and the lowest value -0.40. "Ending" is pleasant (0.40 to 0.55). For
   death the archive asks for a single tone, a hard stop or silence, and no consolation.
   None of these is among the eleven here.
+
+In the order in which the 219 were written down, a family reads like a course: Rebirth goes
+new centre, Lydian hint, fresh key, plagal support, stable new tonic. What is carried on is
+the function. The mode is not: neighbours share it in 19 % of cases, by chance 21 %. The file
+in lance-graph is sorted by name and has lost that order.
+
+`reader.rs` listens the other way round. 127 of the 219 say something about tones: 73 name a
+mode or degrees, 54 only a cadence or a linked song. Those became tone profiles and steps,
+and the page says while it plays which home, which mode and which states the last seconds
+resemble, for its own pieces and for any recording. Told neither key nor piece, over 11
+pieces, chip and bows, two seeds: home and mode right in 19 of 44 (by chance fewer than 1),
+the state among its first three in 10 of 44 (by chance 1). Most errors are the same tones
+with another home, D Dorian taken for G Mixolydian. The weight of the bass was chosen on
+these same pieces. `cargo run --release --example read 7`.
 
 None of this says that a listener feels what a state is called. That needs listeners who
 do not know the names.
