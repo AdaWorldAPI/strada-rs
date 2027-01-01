@@ -118,6 +118,11 @@ async function onDesk(what) {
     await sound.pause((paused = false));
     show("trouble", false);
     desk ??= new Desk(sound);
+    // what she learned from a tab is ready long after the click
+    desk.onready ??= () => {
+      $("name").textContent = desk.name;
+      $("strip").hidden = !!desk.tab;
+    };
     await what(desk);
     enter("music");
     $("name").textContent = desk.name;
@@ -143,6 +148,8 @@ function deskLook() {
 function lesson() {
   const { passes = [], loop, coach, figures } = desk;
   show("lesson", !!desk.lanes && !desk.kept);
+  show("teach", !!desk.tab);
+  $("teach").textContent = desk.lesson ? "That is enough" : "Learn from this";
   show("memory", !!desk.lanes);
   show("recall", !desk.kept);
   show("feelings", !!desk.kept);
@@ -595,6 +602,7 @@ $("file").onchange = () => {
   $("file").value = "";
 };
 $("tab").onclick = () => onDesk((d) => d.listenIn());
+$("teach").onclick = () => onDesk((d) => d.learnTab());
 $("tab").hidden = !navigator.mediaDevices?.getDisplayMedia;
 $("fade").oninput = () => {
   desk.fade = number("fade") / 100;

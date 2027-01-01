@@ -5,7 +5,7 @@ writes. The water shows the field they make.
 
 ![Four frames: the old machine, two openings, the circle that stays open, and the game on the water](docs/img/strada.jpg)
 
-`dist/strada.html` is the whole thing in one offline file of 849 KiB: instrument,
+`dist/strada.html` is the whole thing in one offline file of 930 KiB: instrument,
 score, picture and a playable 6502 game. Nothing in it is recorded.
 
 ![A recording on the desk: its line in cyan, Strada's string in gold, the movement of her bow below](docs/img/desk.jpg)
@@ -14,7 +14,7 @@ score, picture and a playable 6502 game. Nothing in it is recorded.
 |---|---|
 | **The unclosed circle** | Two minutes for three voices. A chip tune finds a bow, two openings answer each other, twelve pure fifths climb and come back a comma too high. |
 | **The machine that dreamed it was wood** | Starwake from [C64-rs](https://github.com/AdaWorldAPI/C64-rs), unchanged and playable. One slider leads from its own bitmap and chip to water and violin. |
-| **Your own music** | Any recording through the two openings, left channel left, right channel right, in six waters. Its leading voice is lifted into register writes, and Strada plays along: crossfader, split monitor, practice. Save what she knows, and she plays it later without the recording, softer or with more longing, or plays Starwake in that manner. Or listen to another tab. |
+| **Your own music** | Any recording through the two openings, left channel left, right channel right, in six waters. Its leading voice is lifted into register writes, and Strada plays along: crossfader, split monitor, practice. Save what she knows, and she plays it later without the recording, softer or with more longing, or plays Starwake in that manner. Or share another tab and let her learn from what it plays: its sound is held in memory for that and then dropped. |
 | **Long notes** | The laboratory. Walk through the interference, draw the bow by hand, close an opening, scramble the phase, change the wood. |
 | **The comma** | 220 Hz against 223 Hz, on equal strings or an open D against a stopped G, and the tempered control. |
 | **States** | Eleven of lance-graph's 219 named musical states as small pieces, each with its mode, progression and the tone it does not let go. |

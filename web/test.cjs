@@ -257,6 +257,44 @@ const tests = {
     }
   },
 
+  async "a tab can teach her, and its sound is gone afterwards"(page) {
+    await page.evaluate(async () => {
+      // a share of a tab in which somebody plays four notes again and again
+      navigator.mediaDevices.getDisplayMedia = async () => {
+        const c = sound.ctx,
+          o = new OscillatorNode(c, { type: "sawtooth", frequency: 440 }),
+          g = new GainNode(c, { gain: 0 }),
+          d = c.createMediaStreamDestination();
+        o.connect(g).connect(d);
+        o.start();
+        for (let i = 0; i < 60; i++) {
+          const t = c.currentTime + 0.1 + 0.6 * i;
+          o.frequency.setValueAtTime([440, 494, 523, 659][i % 4], t);
+          // as softly as the fiddler, who is no switch
+          g.gain.setValueAtTime(0, t);
+          g.gain.linearRampToValueAtTime(0.25, t + 0.04);
+          g.gain.setValueAtTime(0.25, t + 0.54);
+          g.gain.linearRampToValueAtTime(0, t + 0.6);
+        }
+        return (self.share = d.stream);
+      };
+      await $("tab").onclick();
+    });
+    assert(await page.evaluate(() => !!desk.tab && !desk.lesson));
+    await page.waitForFunction(() => !$("teach").hidden, null, { timeout: 10000 });
+    await page.evaluate(() => $("teach").onclick());
+    await page.waitForFunction(() => desk.lesson.length > 700, null, { timeout: 60000 });
+    assert((await page.textContent("#teach")) === "That is enough");
+    await page.evaluate(() => $("teach").onclick());
+    await page.waitForFunction(() => desk.kept && desk.lanes, null, { timeout: 60000 });
+    const r = await page.evaluate(() => {
+      const near = (hz) => [440, 494, 523, 659].some((f) => Math.abs(1200 * Math.log2(hz / f)) < 60);
+      const sung = [...Array(desk.n).keys()].map((k) => desk.lanes[4 * k]).filter(Boolean);
+      return { right: sung.filter(near).length / sung.length, notes: desk.knots.length / 6, due: desk.n / 60, held: desk.channels.flat().length, lesson: desk.lesson, tab: desk.tab, over: share.getTracks().every((t) => t.readyState === "ended") };
+    });
+    assert(r.right > 0.9 && Math.abs(r.notes / r.due - 1) < 0.35 && !r.held && !r.lesson && !r.tab && r.over, JSON.stringify(r));
+    await page.waitForFunction(() => desk.played.some((p) => p[5] > 0.004), null, { timeout: 30000 });
+  },
   async "it fits a phone"(page) {
     await page.setViewportSize({ width: 360, height: 740 });
     for (const go of ["circle", "game", "lab", "state"]) {

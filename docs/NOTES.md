@@ -251,6 +251,15 @@ these same pieces. `cargo run --release --example read 7`.
 None of this says that a listener feels what a state is called. That needs listeners who
 do not know the names.
 
+## Learning from a tab
+
+What a shared tab plays can teach her, ten minutes at most. Its sound is held in memory
+while she listens, the notes are found, and the sound is dropped; only the rows stay, and
+she plays from those. Nothing is fetched from a link. Tried in Chromium with a second tab
+that played a sawtooth: 99.8 % of the pitches within 60 cents. Attacks of 10 ms, which no
+bow makes, split every note in two; with a rise of 40 ms each tone is one note. Not tried
+with a concert, where the orchestra plays along. Phones cannot share a tab.
+
 ## The graph
 
 Every note is one `NodeRow` of lance-graph: 512 bytes, key, edges and thirty facets of

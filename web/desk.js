@@ -130,10 +130,10 @@ class Desk {
     this.tab?.getTracks().forEach((t) => t.stop());
     this.tabNodes?.forEach((n) => n.disconnect());
     this.sound.stop();
-    this.node = this.student = this.tab = this.tabNodes = this.tape = this.lanes = this.writes = null;
+    this.node = this.student = this.tab = this.tabNodes = this.tape = this.lanes = this.writes = this.lesson = null;
     this.done = 0;
   }
-  // somebody else's tab, heard as it plays; nothing is kept
+  // somebody else's tab, heard as it plays; nothing is kept unless she is asked to learn
   async listenIn() {
     const media = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
     if (!media.getAudioTracks().length) {
@@ -165,10 +165,41 @@ class Desk {
     this.tabNodes = [from, tap];
     this.fresh();
     this.at = ctx.currentTime;
-    tap.port.onmessage = ({ data: [l, r] }) => this.tab && this.hear(l, r);
+    tap.port.onmessage = ({ data: [l, r] }) => {
+      if (!this.tab) return;
+      this.hear(l, r);
+      if (!this.lesson) return;
+      this.lesson.push([l, r]);
+      if (this.lesson.length >= 60000) this.learnTab(); // ten minutes, as for a file
+    };
+    // whoever ends the share while she is learning has shown her enough
+    media.getAudioTracks()[0].addEventListener("ended", () => this.lesson?.length >= 300 && this.learnTab());
+  }
+  // Learn from the tab. The first call begins to hold its sound in memory, the second
+  // ends the share and has the notes found. Then the sound is gone: what stays are the
+  // rows, and she plays from those.
+  learnTab() {
+    if (!this.lesson) return void (this.lesson = []);
+    const heard = this.lesson;
+    if (heard.length < 300) throw Error("That was too short to learn from. Let it play for a few seconds more.");
+    const sides = [0, 1].map((e) => {
+      const x = new Float32Array(480 * heard.length);
+      heard.forEach((h, i) => x.set(h[e], 480 * i));
+      return x;
+    });
+    this.eject();
+    this.name = "What she heard in a tab";
+    this.channels = sides;
+    this.study((rows) => {
+      this.channels = [[], []];
+      if (rows.length < 1024) return void (this.done = -1);
+      this.remember(rows, this.name);
+    });
+    this.onready?.();
   }
   // ---- what the recording plays
-  study() {
+  // `then` takes the finished rows, where nobody wants to hear the recording itself
+  study(then) {
     const [l, r] = this.channels;
     // ten minutes are as much as fits comfortably into a browser's memory
     const n = Math.min(l.length, 48000 * 600);
@@ -181,7 +212,7 @@ class Desk {
       if (n <= 0) {
         student.terminate();
         this.student = null;
-        return;
+        return then?.(this.rows.slice());
       }
       const moments = new Float32Array(9600 * n);
       for (let i = 0; i < n; i++) {
@@ -202,6 +233,8 @@ class Desk {
       }
       this.take(data);
       attend(1);
+      // nothing to look at or to play until she is done
+      if (then) return void (this.lanes = this.writes = null);
       this.enter();
       this.onready?.();
     };
@@ -505,7 +538,7 @@ class Monitor {
     g.font = `${13 * dpr}px "Avenir Next", "Segoe UI", sans-serif`;
     if (!desk.lanes) {
       g.fillStyle = "#b9b0a2";
-      const text = desk.tab ? "A tab can be seen in the water. To play along, load a file." : desk.done < 0 ? "This recording could not be followed." : `Finding the violin: ${Math.round(100 * (desk.done || 0))} %`;
+      const text = desk.lesson ? `She has heard ${Math.floor(desk.lesson.length / 100)} s of it` : desk.tab ? "A tab can be seen in the water. Let her learn from it, or load a file." : desk.done < 0 ? "This recording could not be followed." : `Finding the violin: ${Math.round(100 * (desk.done || 0))} %`;
       g.fillText(text, 14 * dpr, H / 2);
       return;
     }
