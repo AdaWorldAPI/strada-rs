@@ -568,3 +568,86 @@ the controls of the performer-memory contract (EXO-667).
 
 Notation (MIDI, MusicXML) cannot be read yet; a recording can. Also open: PSID and RSID files, lifting arbitrary programs in the browser, double
 stops, measured bridge admittance of a real instrument.
+
+## Can the ripples lead the bow?
+
+The first brief wanted the phase behind the two openings to come back to the hand. So far it
+did not: the ear hears the string before the openings and moves only the finger, and the
+pressure learns from a count of slips inside the model, which nobody can hear.
+
+`ripple.rs` labels 200 ms of held tones by those slips and judges them only by what reaches a
+listener behind the openings, eight tones, ten forces. The phase of partial 1 plus k minus
+k+1 does not change with any delay. Remembered from another player, those phases alone tell a
+clean tone from a broken one 90 times in 100; the loudness of the partials 88, both 92.
+
+`circle_ear.rs` lets that memory move the pressure, on held tones begun too lightly, right and
+too heavily, 168 takes a row, fresh seeds:
+
+| who leads the pressure | too light | right | too heavy | over a fixed hand |
+|---|---|---|---|---|
+| nobody | 70 % | 99 % | 85 % | |
+| slip counter | 93 | 94 | 67 | +0.3 ± 2.4 |
+| ear at the string | 88 | 97 | 78 | +2.8 ± 1.8 |
+| ear behind the openings | 86 | 96 | 81 | +2.8 ± 1.7 |
+| the same, ripples scrambled | 79 | 94 | 78 | −1.2 ± 1.5 |
+
+With ordered ripples the circle closes better than with scrambled ones, +4.0 ± 1.7. The
+openings add nothing of their own: an ear at the string does as well. From a heavy start every
+ear is worse than leaving the hand alone. The pieces do not use this yet.
+
+## A string that rolls under the hair
+
+The string of the model moves sideways only. A bow also twists a real one, and that shear runs
+along it as a second wave, about five times as fast. `docs/experiments/rolling-string` adds it
+to a copy of ndarray; nothing here uses it yet.
+
+360 held tones, force, speed and place by chance. The last columns say how often the outcome,
+clean or not, changes when the force differs by so little:
+
+| string | clean | settles in | 10 % | 1 % | 0.1 % | 0.01 % |
+|---|---|---|---|---|---|---|
+| sideways only | 52 % | 159 ms | 21 | 14 | 5 | 1 |
+| gives way, no second wave | 18 | 39 | 4 | 1 | 0 | 0 |
+| rolls, quality 17 | 65 | 125 | 29 | 19 | 11 | 1 |
+| rolls, quality 100 | 48 | 159 | 28 | 24 | 20 | 6 |
+
+Across a smooth border each column would be a tenth of the one before. Here clean and rough are
+interleaved down to a thousandth of the force, and the second wave makes that stronger. It is a
+border that looks fractal over two or three decades, no proof of a fractal.
+
+With the circle of the last section, held tones: a fixed hand 92 % instead of 85, the ear behind
+the openings 94 instead of 88, still +4.2 ± 1.5 over scrambled ripples, but only +1.8 ± 1.3
+over the fixed hand.
+
+Tones that swell go the other way, 32 takes each: at the usual force 79 % instead of 89
+(−10 ± 6), at 1.4 times that 58 instead of 83 (−25 ± 6), at twice that 53 instead of 41
+(+12 ± 7). The hand's forces were measured on the old string and would have to be measured again.
+
+**A hand that learns the rolling string.** It tries 84 ways to play a swelling tone, a force, how
+that force follows the speed, and a place on the string, and keeps the best of eight tones each.
+Then other players use what it learnt, at three loudnesses:
+
+| string | tones | hand as it was | learnt | gain |
+|---|---|---|---|---|
+| sideways only | practised | 87 % clean | 95 % | +8 ± 2 |
+| rolling | practised | 73 | 97 | +24 ± 3 |
+| sideways only | between them | 87 | 95 | +7 ± 3 |
+| rolling | between them | 74 | 99 | +25 ± 5 |
+
+So the rough swells came from the hand. The rolling string wants about half as much force again,
+and relatively more of it when the bow is slow. With both hands taught it is ahead by 2 ± 2 and
+4 ± 2 points, which is not settled. These tones swell and have a vibrato; whole pieces were not tried.
+
+**An electric violin.** A body that gives way a seventh as much, and a pickup at the bridge. Fast notes of
+125 ms, eight players; clean means one slip a period while the bow is on the string:
+
+| stroke | best force | sideways only | rolling |
+|---|---|---|---|
+| springing bow | 2.5 | 36 % | 47 % |
+| the same, lighter | 1.8 | 3 | 30 |
+| hard accent | 1.4 | 45 | 48 |
+| the same, lighter | 1.0 | 18 | 42 |
+
+The shear helps short bowed notes speak, most where there is too little force. Brightness of the
+attack moves by less than 1 dB. Plucked notes hardly change (1.3 dB softer): without a bow on the
+string nothing couples the two waves. Long tones on this instrument are bad on either string.

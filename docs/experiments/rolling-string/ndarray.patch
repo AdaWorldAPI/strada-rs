@@ -1,0 +1,153 @@
+--- a/src/hpc/audio/bowed/engine.rs
++++ b/src/hpc/audio/bowed/engine.rs
+@@ -173,6 +173,9 @@
+     /// them out. A violin has [`open_strings`](Self::open_strings) instead, which ring
+     /// along and do not act back.
+     pub shared: [f64; 4],
++    /// How the string rolls under the hair: how many times faster that wave travels than
++    /// the sideways one, and its quality. A speed of zero leaves it out.
++    pub roll: [f64; 2],
+ }
+ 
+ impl ViolinPreset {
+@@ -204,6 +207,7 @@
+             weight: 1.0,
+             dull: 1.0,
+             shared: [0.0; 4],
++            roll: [0.0; 2],
+         }
+     }
+ 
+@@ -301,6 +305,7 @@
+             weight: WEIGHT,
+             dull: 3.0,
+             shared: [1.1, 0.9, 0.7, 0.55],
++            roll: [0.0; 2],
+             open_strings: 0.0,
+             grain: 0.12,
+             ..Self::golden()
+@@ -646,6 +651,8 @@
+     held: f64,
+     left: Vec<f64>,
+     right: Vec<f64>,
++    /// What rolls back from the bridge and from the nut.
++    rolls: [Vec<f64>; 2],
+     at: usize,
+     bridge_lp: f64,
+     nut_lp: f64,
+@@ -663,6 +670,8 @@
+     neighbours: Vec<Neighbour>,
+     room: Option<Room>,
+     slips: u64,
++    /// Force on the bridge during the last frame, what a pickup there hears.
++    pub pickup: [f64; FRAME],
+ }
+ 
+ impl Violin {
+@@ -739,6 +748,7 @@
+             held: 0.0,
+             left: vec![0.0; DELAY],
+             right: vec![0.0; DELAY],
++            rolls: [vec![0.0; DELAY], vec![0.0; DELAY]],
+             at: 0,
+             bridge_lp: 0.0,
+             nut_lp: 0.0,
+@@ -769,6 +779,7 @@
+                 .collect(),
+             room: (preset.room > 0.0).then(|| Room::new(preset.room)),
+             slips: 0,
++            pickup: [0.0; FRAME],
+         }
+     }
+ 
+@@ -837,6 +848,7 @@
+         let (bridge, nut) = ends(p.dull);
+         let lost = lost(p.dull);
+         let (ear_sin, ear_cos) = (2.0 * core::f64::consts::PI * 0.35 / (PHI * PHI)).sin_cos();
++        self.pickup = [0.0; FRAME];
+         let mut acc = [0.0f64; 2];
+         for k in 0..steps {
+             let u = k as f64 / steps as f64;
+@@ -881,6 +893,7 @@
+             let vb = (self.held + self.b0_sum * z * 2.0 * from_bridge + self.b0_sum * others)
+                 / (1.0 + self.b0_sum * z + self.b0_sum * weight);
+             let push = z * (2.0 * from_bridge - vb) + (others - weight * vb);
++            self.pickup[k / OVERSAMPLE] += push / OVERSAMPLE as f64;
+             let (fp, fr) = (F64x8::splat(push), F64x8::splat(self.rub));
+             let mut held = F64x8::splat(0.0);
+             let (mut l_out, mut r_out) = (F64x8::splat(0.0), F64x8::splat(0.0));
+@@ -910,7 +923,18 @@
+             self.bridge_lp += bridge * ((vb - from_bridge) - self.bridge_lp);
+             self.nut_lp += nut * (-from_nut - self.nut_lp);
+             let (back_b, back_n) = (0.9985 * 0.994 * self.bridge_lp, 0.9975 * self.nut_lp);
+-            let vh = back_b + back_n;
++            // what the surface did by rolling comes back from both ends, turned over
++            let (roll_b, roll_n, ze) = if p.roll[0] > 0.0 {
++                let all = total / p.roll[0];
++                let kept = (-0.5 * core::f64::consts::PI / p.roll[1]).exp();
++                let b = -kept * Self::read(&self.rolls[0], self.at, (beta * all).max(1.0));
++                let n = -kept * Self::read(&self.rolls[1], self.at, ((1.0 - beta) * all).max(1.0));
++                // an even string resists rolling by half its speed times its weight
++                (b, n, zz / (1.0 + 2.0 / p.roll[0]))
++            } else {
++                (0.0, 0.0, zz)
++            };
++            let vh = back_b + back_n + roll_b + roll_n;
+             // the hair under the string right now
+             let (e1, e2) = self.rng.normal_pair();
+             self.rough += af * (e1 - self.rough);
+@@ -929,10 +953,10 @@
+             let mut force = 0.0;
+             if n0 > 1e-4 {
+                 let gap = v - vh;
+-                let grip = (KS * (self.stretch + DT * gap) + CS * gap) / (1.0 + (KS * DT + CS) / zz);
++                let grip = (KS * (self.stretch + DT * gap) + CS * gap) / (1.0 + (KS * DT + CS) / ze);
+                 let (sg, x) = (if gap > 0.0 { 1.0 } else { -1.0 }, gap.abs());
+-                let b = v0 - x + moving * n0 / zz;
+-                let c = -x * v0 + still * n0 * v0 / zz;
++                let b = v0 - x + moving * n0 / ze;
++                let c = -x * v0 + still * n0 * v0 / ze;
+                 let disc = b * b - 4.0 * c;
+                 if grip.abs() <= still * n0 {
+                     // once slipping, the string keeps slipping as long as it can
+@@ -942,7 +966,7 @@
+                         0.0
+                     };
+                     if slide > 1e-9 {
+-                        force = sg * (x - slide) * zz;
++                        force = sg * (x - slide) * ze;
+                     } else {
+                         force = grip;
+                         self.sticking = true;
+@@ -953,11 +977,11 @@
+                     } else {
+                         x
+                     };
+-                    force = sg * (x - slide) * zz;
++                    force = sg * (x - slide) * ze;
+                     self.slips += self.sticking as u64;
+                     self.sticking = false;
+                 }
+-                let slip = v - (vh + force / zz);
++                let slip = v - (vh + force / ze);
+                 self.heat += ((8.0 * force.abs() * slip.abs()).min(1.0) - self.heat) / (FS * 0.004);
+                 if self.sticking {
+                     self.stretch += DT * slip;
+@@ -969,11 +993,16 @@
+                 self.sticking = false;
+             }
+             // the scales cannot stand up any further than they do at about 0.7 N
+-            self.rub = p.rub * (n0 / p.weight).min(0.7) * scale * (v - (vh + force / zz)).abs() / (v.abs() + 0.02);
++            self.rub = p.rub * (n0 / p.weight).min(0.7) * scale * (v - (vh + force / ze)).abs() / (v.abs() + 0.02);
+             let dv = force / zz;
+             self.at = (self.at + 1) & (DELAY - 1);
+             self.left[self.at] = back_n + dv;
+             self.right[self.at] = back_b + dv;
++            if p.roll[0] > 0.0 {
++                let turn = force * (1.0 / ze - 1.0 / zz);
++                self.rolls[0][self.at] = roll_n + turn;
++                self.rolls[1][self.at] = roll_b + turn;
++            }
+             for (n, from) in self.neighbours.iter_mut().zip(from_others) {
+                 n.leave(self.at, vb, from, [bridge, nut]);
+             }
