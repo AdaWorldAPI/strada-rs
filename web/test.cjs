@@ -262,7 +262,8 @@ const tests = {
     assert.deepEqual(first.map((s) => s.slice(1, 3)), [["D", "Dorian"], ["G", "Ionian"]], JSON.stringify(first));
     assert(Math.abs(first[1][0] - 16) <= 3 && first[0][3] === "1 4 1 \u266d7", JSON.stringify(first));
     // what practice has proved to the arm stays when the piece begins again, and goes into the file
-    await page.evaluate(() => desk.practise(0, 400));
+    // (the first four notes she plays nearly as well without it, so there is nothing to prove)
+    await page.evaluate(() => desk.practise(401, 801));
     await page.waitForFunction(() => desk.hand.some((h) => h), null, { timeout: 60000 });
     assert(await page.evaluate(() => (desk.rest(), desk.cue(1), desk.hand.some((h) => h))));
     const [file] = await Promise.all([page.waitForEvent("download"), page.evaluate(() => desk.save())]);

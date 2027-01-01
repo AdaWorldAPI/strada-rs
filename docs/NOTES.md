@@ -757,7 +757,9 @@ A low resonance stands at the edge of stability, its coefficients close to −2 
 it there. Kept as the distance from that edge it is off by less than a cent. The sound differs from
 F64 by 88 dB less than itself, over eight seconds; the same strokes lock and the same fail. Dead
 resonances are set to zero, because numbers near the smallest there are had made a silent string many times
-slower. The change belongs into ndarray and is kept as a patch: `docs/experiments/f32-body`.
+slower. The change is in ndarray since `4b56b64`. She learns as
+well with it: over 32 made-up passages six passes bring her 33.2 % closer on slow and 21.3 % on fast
+ones, with F64 33.1 and 21.7 %.
 
 What else was considered for this loop, where each sample needs the one before:
 
