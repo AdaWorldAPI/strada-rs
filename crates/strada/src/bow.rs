@@ -95,12 +95,28 @@ pub struct Bowing {
     pushing: f64,
     gave: u64,
     string: f64,
+    /// The string this player stays on, or the one that suits the pitch.
+    pub on: Option<OneString>,
     drift: [Drift; 3],
     rng: Rng,
     /// What the ear has asked of the finger, in cents, and how far it has followed.
     wish: f64,
     trim: Limb,
 }
+
+/// One string of the violin.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OneString {
+    /// Pitch without a finger.
+    pub open: f64,
+    /// Wave impedance in kg/s: heavier and tighter strings have more.
+    pub weight: f64,
+}
+
+/// The G string, and the D string beside it.
+pub const G: OneString = OneString { open: 196.0, weight: 0.37 };
+/// See [`G`].
+pub const D: OneString = OneString { open: 293.66, weight: 0.34 };
 
 /// Wave impedance of the string a pitch is played on, as in ndarray's player.
 pub fn string_weight(hz: f64) -> f64 {
@@ -140,6 +156,7 @@ impl Bowing {
             pushing: 0.0,
             gave: 0,
             string: 0.37,
+            on: None,
             drift: [Drift::new(0.5, 0.05), Drift::new(0.06, 0.03), Drift::new(0.5, 1.6 / 1200.0)],
             rng: Rng::new(seed),
             trim: Limb::new(0.0),
@@ -267,7 +284,12 @@ impl Bowing {
         let d = [0, 1, 2].map(|i| touch.sway * self.drift[i].step(&mut self.rng));
         self.aim = hz_log;
         self.obey(heard);
-        let hz = 2f64.powf(hz_log + d[2] + self.trim.step() / 1200.0);
+        // how much of the string the finger leaves. Nothing holds an open one: no
+        // finger that trembles, and none that could correct what the ear hears
+        let stop = self.on.map_or(1.0, |s| (2f64.powf(hz_log) / s.open).max(1.0));
+        let free = self.on.is_some() && stop < 1.02;
+        let trim = self.trim.step() / 1200.0;
+        let hz = 2f64.powf(if free { hz_log } else { hz_log + d[2] + trim });
         // an even arm keeps its speed where a driven one opens up
         let swing = self.speed.step();
         let swing = swing.signum() * (swing.abs().min(1.0) + touch.verve * (swing.abs() - 1.0).max(0.0));
@@ -282,7 +304,8 @@ impl Bowing {
         let pulse = if control & 0x40 != 0 { 0.05 * (regs.width(v) - 0.5) } else { 0.0 };
         let bright = if regs.0[23] & (1 << v) != 0 { 0.030 * (regs.cutoff() - 0.5) } else { 0.0 };
         self.place.go(0.165 - 0.030 * (level - 0.5) + pulse - bright + touch.contact, 0.060);
-        let contact = self.place.step().clamp(0.08, 0.22);
+        // the bow stays where it is on the violin; of a stopped string that is a larger part
+        let contact = (self.place.step().clamp(0.08, 0.22) * stop).min(0.28);
 
         // pushed until the string gives, then eased off at once
         if ms < self.stroke {
@@ -290,7 +313,7 @@ impl Bowing {
         } else if slips >= self.gave + 3 && (ms - self.stroke) as f64 * 1e-3 > 6.0 / hz {
             self.pushing *= 0.94;
         }
-        self.string += 0.12 * (string_weight(hz) - self.string);
+        self.string += 0.12 * (self.on.map_or_else(|| string_weight(hz), |s| s.weight) - self.string);
         let paced = drawn.abs().max(0.6 * pace);
         let press = weight * flowing_force(hz, self.string, paced, contact) * (1.0 + self.pushing);
         self.ms += 1;

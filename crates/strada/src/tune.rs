@@ -341,11 +341,12 @@ pub fn long_notes() -> Tune {
     Tune::compile(Clock::Pal, &lines, &[(0, 14)], 1100 * loops)
 }
 
-/// Two long tones a comma apart, or exactly together.
-pub fn two_tones(fifths: Fifths) -> Tune {
+/// Two long tones a comma apart, or exactly together. The second voice has the lower
+/// one, `base`.
+pub fn two_tones(fifths: Fifths, base: f64) -> Tune {
     let sound = Instrument { ad: 0x8A, vibrato: [0.0; 3], ..SAW };
-    let back = 220.0 * fifths.ratio().powi(12) / 128.0;
-    let lines = [Line::new(1, sound, 10, &[(back, 1000, 9); 18]), Line::new(2, sound, 10, &[(220.0, 1000, 9); 18])];
+    let back = base * fifths.ratio().powi(12) / 128.0;
+    let lines = [Line::new(1, sound, 10, &[(back, 1000, 9); 18]), Line::new(2, sound, 10, &[(base, 1000, 9); 18])];
     Tune::compile(Clock::Pal, &lines, &[(0, 14)], 18_000)
 }
 

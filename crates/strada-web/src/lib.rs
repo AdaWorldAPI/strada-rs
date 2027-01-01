@@ -35,7 +35,7 @@ fn with<T: Default>(f: impl FnOnce(&mut House) -> T) -> T {
 /// such piece. A live piece answers -1.
 #[unsafe(no_mangle)]
 pub extern "C" fn start(piece: usize, seed: u32, from_ms: u32) -> i32 {
-    let Some(&piece) = Piece::ALL.get(piece) else { return 0 };
+    let Some(piece) = Piece::at(piece) else { return 0 };
     let mut director = Director::new(piece, u64::from(seed));
     if from_ms > 0 {
         director.jump(u64::from(from_ms));
@@ -275,6 +275,28 @@ pub extern "C" fn complaint() -> usize {
 
 /// What the 32 facets of a row are called, a line each.
 static NAMES: LazyLock<String> = LazyLock::new(|| graph::NAMES.join("\n"));
+
+/// The musical states, a line each: what the archive calls it, and its feeling as four
+/// shares from 0 to 1, divided by tabs.
+static STATES: LazyLock<String> = LazyLock::new(|| {
+    let line = |s: &strada::qualia::State| {
+        let f = s.feeling();
+        format!("{}\t{:.2}\t{:.2}\t{:.2}\t{:.2}", s.label(), f.soft, f.hesitant, f.longing, f.linger)
+    };
+    strada::qualia::STATES.iter().map(line).collect::<Vec<_>>().join("\n")
+});
+
+/// Address of the states in UTF-8.
+#[unsafe(no_mangle)]
+pub extern "C" fn states_at() -> usize {
+    STATES.as_ptr() as usize
+}
+
+/// Their length in bytes.
+#[unsafe(no_mangle)]
+pub extern "C" fn states() -> usize {
+    STATES.len()
+}
 
 /// Address of the names in UTF-8.
 #[unsafe(no_mangle)]

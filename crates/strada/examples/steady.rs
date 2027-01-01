@@ -27,7 +27,7 @@ fn main() {
         Line::new(2, flat, 5, &[(440., 350, 9)]),
     ];
     let solo = Tune::compile(Clock::Pal, &lines, &[(0, 15)], 360);
-    let two = two_tones(Fifths::Pure);
+    let two = two_tones(Fifths::Pure, 220.0);
     let hz = Clock::Pal.pitch(Clock::Pal.word(330.));
     let rows: Vec<_> = std::thread::scope(|sc| {
         let hs: Vec<_> = (0..4u64)

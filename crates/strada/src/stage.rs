@@ -5,16 +5,18 @@
 //! else: the same writes, seed and actions give the same samples.
 
 use crate::aperture::{Air, SPACING, Scene, Slits, Sympathy};
-use crate::bow::{AHEAD, Bowing, Touch, flowing_force, string_weight};
+use crate::bow::{AHEAD, Bowing, OneString, Touch, flowing_force, string_weight};
 use crate::ear::{Ear, Heard, Listens};
+use crate::improvise::Improviser;
 use crate::motion::{Limb, Rng};
 use crate::observe::{Follower, PARTIALS};
+use crate::qualia::State;
 use crate::room::Room;
 use crate::sid::{Chip, Clock, Registers, Write};
 use crate::tune::{ACTS, STEPS, Tune};
 use crate::wood::{Wood, helmholtz_force};
 use crate::{FRAME, RATE, SOUND};
-use ndarray::hpc::audio::bowed::{BowFrame, Rotation, Violin, ViolinPreset};
+use ndarray::hpc::audio::bowed::{BowFrame, ModeRow, Rotation, Violin, ViolinPreset};
 
 /// Which wood.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -26,6 +28,24 @@ pub enum Body {
     Earthy,
     /// The golden body with resonances turning in lockstep, the control.
     Locked,
+    /// The golden body with only so many resonances, the strongest of as many bands,
+    /// each as loud as its band was. Every resonance has an angle of its own, so this
+    /// is also the number of angles.
+    Few(u8),
+}
+
+/// The strongest resonance of each of `n` bands with equally many.
+fn thinned(modes: &[ModeRow], n: usize) -> Vec<ModeRow> {
+    let n = n.clamp(1, modes.len());
+    let band = |i: usize| &modes[i * modes.len() / n..(i + 1) * modes.len() / n];
+    let sends = |m: &ModeRow| (m[2] * m[3]).abs();
+    (0..n)
+        .filter_map(|i| {
+            let all = band(i).iter().map(|m| sends(m).powi(2)).sum::<f64>().sqrt();
+            let &[f, q, y, r] = band(i).iter().max_by(|a, b| sends(a).total_cmp(&sends(b)))?;
+            Some([f, q, y, r * all / sends(&[f, q, y, r]).max(1e-12)])
+        })
+        .collect()
 }
 
 impl Body {
@@ -36,6 +56,10 @@ impl Body {
             Body::Golden => ViolinPreset::golden(),
             Body::Earthy => ViolinPreset::earthy(),
             Body::Locked => ViolinPreset { rotation: Rotation::Locked, ..ViolinPreset::golden() },
+            Body::Few(n) => {
+                let p = ViolinPreset::golden();
+                ViolinPreset { modes: thinned(&p.modes, n.into()), ..p }
+            }
         };
         ViolinPreset { f_holes: 0.0, open_strings: 0.0, room: 0.0, ..p.with_rosin(0.82 * rosin) }
     }
@@ -208,6 +232,10 @@ pub struct Stage {
     pub scrambled: bool,
     /// Which ear steadies the hands.
     pub listens: Listens,
+    /// The string each player stays on, if it matters which.
+    pub strings: [Option<OneString>; 3],
+    /// Two players who phrase and invent, for a machine that cannot.
+    pub improviser: Option<Improviser>,
     /// Final gain.
     pub gain: f64,
 }
@@ -257,6 +285,8 @@ impl Stage {
             touch: Touch::default(),
             scrambled: false,
             listens: Listens::default(),
+            strings: [None; 3],
+            improviser: None,
             gain: 0.5,
         }
     }
@@ -285,7 +315,8 @@ impl Stage {
     pub fn jump(&mut self, ms: u64) {
         let (writes, clock, seed) = (core::mem::take(&mut self.writes), self.clock, self.seed);
         let (body, rosin, gain, touch, listens) = (self.body, self.rosin, self.gain, self.touch, self.listens);
-        *self = Stage { writes, gain, touch, listens, ..Stage::new(clock, seed) };
+        let strings = self.strings;
+        *self = Stage { writes, gain, touch, listens, strings, ..Stage::new(clock, seed) };
         self.rebuild(body, rosin);
         self.ms = ms;
         let cycle = (ms as f64 * clock.hz() / 1000.0) as u64;
@@ -310,6 +341,17 @@ impl Stage {
         for (v, p) in self.players.iter_mut().enumerate() {
             p.violin = Violin::new(&preset, self.seed + 10 + v as u64);
             p.wood = Wood::new(&preset);
+        }
+    }
+
+    /// Let the first two players improvise, in a state or as they like, or play what is
+    /// written.
+    pub fn improvise(&mut self, on: bool, state: Option<&'static State>) {
+        if on != self.improviser.is_some() {
+            self.improviser = on.then(|| Improviser::new(self.clock, self.seed));
+        }
+        if let Some(two) = &mut self.improviser {
+            two.feel(state);
         }
     }
 
@@ -401,6 +443,10 @@ impl Stage {
             self.ahead.store(w.reg, w.value);
             self.taken[1] += 1;
         }
+        let mut read = [self.ahead; 3];
+        if let Some(two) = &mut self.improviser {
+            [read[0], read[1]] = two.hear(&self.ahead);
+        }
         let mut dry = [[[0.0f32; 2]; FRAME]; 3];
         let told: [Heard; 3] = core::array::from_fn(|v| self.players[v].ear.heard());
         for (v, p) in self.players.iter_mut().enumerate() {
@@ -410,7 +456,8 @@ impl Stage {
                 Listens::Another => Some(told[(v + 1) % 3]),
             };
             let slips = p.violin.slips();
-            p.frame = p.hand.step(&self.ahead, slips, &self.touch, heard);
+            p.hand.on = self.strings[v];
+            p.frame = p.hand.step(&read[v], slips, &self.touch, heard);
             if let (0, Some((h, limbs))) = (v, &mut self.own) {
                 limbs[0].go(h.hz.max(60.0).log2(), 0.003);
                 limbs[1].go(h.speed, 0.025);
@@ -667,5 +714,17 @@ mod tests {
             last = now;
         }
         assert_eq!(unclosed_circle(Fifths::Pure).frames, ACTS[6]);
+    }
+
+    #[test]
+    fn a_thinned_body_keeps_the_strongest_of_every_band_and_what_all_of_them_send() {
+        let all = ViolinPreset::golden().modes;
+        let power = |m: &[ModeRow]| m.iter().map(|m| (m[2] * m[3]).powi(2)).sum::<f64>();
+        for n in [12, 30, 60, 131] {
+            let few = Body::Few(n).preset(1.0).modes;
+            assert_eq!(few.len(), usize::from(n));
+            assert!(few.iter().all(|f| all.iter().any(|a| a[..3] == f[..3])));
+            assert!((power(&few) / power(&all) - 1.0).abs() < 1e-9);
+        }
     }
 }

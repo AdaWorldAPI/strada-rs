@@ -157,6 +157,69 @@ brought nothing. Nor did taking larger steps where a correction had proved itsel
 0.26, 0.28, 0.29 and 0.39 in the same order).
 The distance knows pitch and loudness; tone colour, vibrato and attack are not in it.
 
+## Two strings
+
+The comma on two equal strings beats in every partial. With the lower tone on an open
+string and the other one stopped on its neighbour, an open D against a fingered G,
+the partials differ: the bow then sits near a quarter of the shortened string, its 4th and
+8th partial are hardly excited, and those two stand still (1 to 4 % depth against 35 to
+45 %). An open string has no finger, so it has neither vibrato nor correction.
+`cargo run --release --example strings`.
+
+## How many resonances
+
+The idea to test: a master's violin differs from a pupil's by 30 to 80 resonance angles
+instead of 12. No record of that figure was found, so it stood as a hypothesis.
+`Body::Few(n)` keeps the strongest mode of each of n bands. With 12, 30, 60, 80 and 131
+modes the beating, the vibrato and the held tone did not differ. The loudness from note to
+note did: over two chromatic octaves it spreads 5.5, 4.9, 4.9, 4.3 and 3.8 dB. More
+resonances made the more even violin. One way of thinning, one run, nobody listened blind.
+
+The dull game was something else. It plays all 131 resonances, but its driver sends every
+note 0.2 s long, equally loud, without vibrato, with a gap of 0.04 s. `improvise.rs` binds
+and shades that line as it arrives and adds a second violin in the gaps. It has nothing
+learned; it knows only what was sent so far.
+
+## Musical states
+
+`qualia.rs` takes eleven of the 219 named states of lance-graph: coordinates from its
+table, motions, held tones and harmony from its musical file. `compose.rs` writes sixteen
+bars from one, in pure ratios. Where the archive names a mode and no chords, the
+progression is an interpretation. How a coordinate becomes bow and tempo is ours.
+
+Can the states be told apart by ear, the players' ear? The chip played each one, the bows
+then another melody of the same state, and the cochlea's pitch histories were compared:
+
+| | seed 7 | seed 21 | by chance |
+|---|---|---|---|
+| the same state | 6 of 11 | 7 of 11 | 1 |
+| the same mode | 9 of 11 | 8 of 11 | about 5, seven are Dorian |
+
+Recognised is not distinct. Against the scatter between chip and bow and between two
+melodies, 2 of 55 pairs of states are more than 3 σ apart and 15 more than 2 σ; the
+median is 1.5 σ. Grief and anger share one progression and are confused.
+`cargo run --release --example recognise 7`.
+
+Three facts about the archive itself:
+
+* **Fifths and brightness.** Over 43 states that name one mode, the mode's place on the
+  circle of fifths follows brightness with a rank correlation of 0.82. Partly circular:
+  one author gave both, and the axis is described as modal light.
+* **Families in words.** The stored Jina v3 fingerprints differ by 279 bits within a
+  family and 387 between families, 3.0 σ of the latter. Every label contains the
+  name of its family, which the fingerprint has seen. Against the 17 coordinates the
+  distances agree only weakly (rank correlation 0.20). Gromov-Wasserstein transport,
+  which gets no names, finds 2 of 219 states again, as by chance. The same method
+  recovers 55 % when noise of 0.1 is added to the coordinates, so the method works here.
+  It had 5 to 16 starts instead of the 100 the authors of GWTune recommend.
+* **It leans to the bright side.** 190 of 219 states have positive valence, 24 negative;
+  the mean is 0.28 and the lowest value -0.40. "Ending" is pleasant (0.40 to 0.55). For
+  death the archive asks for a single tone, a hard stop or silence, and no consolation.
+  None of these is among the eleven here.
+
+None of this says that a listener feels what a state is called. That needs listeners who
+do not know the names.
+
 ## The graph
 
 Every note is one `NodeRow` of lance-graph: 512 bytes, key, edges and thirty facets of

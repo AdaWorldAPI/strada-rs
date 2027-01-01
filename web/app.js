@@ -1,8 +1,8 @@
 // Addresses of the actions, in the order of `strada::director::Action::ALL`.
 const DO = Object.fromEntries(
-  ["release", "levels", "body", "touch", "openings", "phase", "spread", "listener", "front", "hand", "handBack", "pluck", "knock", "turn", "sway", "room", "ear"].map((n, i) => [n, i]),
+  ["release", "levels", "body", "touch", "openings", "phase", "spread", "listener", "front", "hand", "handBack", "pluck", "knock", "turn", "sway", "room", "ear", "improvise"].map((n, i) => [n, i]),
 );
-const PIECE = { circle: 0, closed: 1, long: 2, comma: 3, unison: 4, live: 5 };
+const PIECE = { circle: 0, closed: 1, long: 2, comma: 3, unison: 4, live: 5, strings: 6, stringsClosed: 7, states: 8 };
 const ACTS = [0, 1100, 2200, 3200, 4550, 5500, 6250].map((f) => (f * 312 * 63) / 985.248);
 const ACT_NAMES = ["Remanence", "Contact", "Doppelspalt", "Ascent", "The unclosed circle", "Release"];
 const STEPS = [3200, 3310, 3460, 3600, 3730, 3855, 3970, 4080, 4185, 4285, 4380, 4470, 4550].map((f) => (f * 312 * 63) / 985.248);
@@ -41,6 +41,7 @@ function enter(next) {
   show("title", false);
   show("bar", true);
   show("gameBar", mode === "game");
+  show("stateBar", mode === "state");
   show("acts", mode === "circle");
   for (const b of document.querySelectorAll("nav [data-go]")) b.setAttribute("aria-pressed", b.dataset.go === mode);
   show("desk", mode === "music");
@@ -54,16 +55,17 @@ async function play(next, from = 0) {
   if (mode === "music") desk.leave();
   water?.reset();
   enter(next);
-  const piece = { circle: closed ? PIECE.closed : PIECE.circle, lab: PIECE.long, comma: closed ? PIECE.unison : PIECE.comma, game: PIECE.live }[mode];
+  const piece = { circle: closed ? PIECE.closed : PIECE.circle, lab: PIECE.long, comma: value("strings") === "two" ? (closed ? PIECE.stringsClosed : PIECE.strings) : closed ? PIECE.unison : PIECE.comma, game: PIECE.live, state: PIECE.states + +$("state219").value - 1 }[mode];
   sound.start(piece, seed, from | 0);
   if (mode === "game") {
     world ??= new World();
     world.launch();
     levels();
+    invent();
   }
   $("pause").textContent = "Pause";
   if (mode === "lab") show("lab", true);
-  $("name").textContent = { circle: "", lab: "Laboratory", comma: closed ? "Two tones, tempered" : "Two tones, a comma apart", game: "The machine that dreamed it was wood" }[mode];
+  $("name").textContent = { circle: "", lab: "Laboratory", comma: closed ? "Two tones, tempered" : "Two tones, a comma apart", game: "The machine that dreamed it was wood", state: STATES[$("state219").value - 1].name }[mode];
   controls();
 }
 
@@ -408,6 +410,25 @@ function pause(on) {
 }
 const number = (id) => +$(id).value;
 const WHO = { chip: [1, 0, 0], wood: [0, 1, 0], bow: [0, 0, 1], all: [0.35, 0.35, 0.8] };
+// the musical states as the instrument knows them: name and four shares of a feeling
+const STATES = (() => {
+  const w = new WebAssembly.Instance(new WebAssembly.Module(sound.binary)).exports;
+  const [at, size] = [w.states_at(), w.states()]; // may move the memory, so first
+  const text = new TextDecoder().decode(new Uint8Array(w.memory.buffer, at, size));
+  return text.split("\n").map((l) => l.split("\t")).map(([name, ...feel]) => ({ name, feel: feel.map(Number) }));
+})();
+for (const [id, first] of [["state219", ""], ["gameState", "of their own"], ["feelState", "as learned"]])
+  $(id).innerHTML = (first && `<option value="0">${first}</option>`) + STATES.map((s, i) => `<option value="${i + 1}">${s.name}</option>`).join("");
+$("state219").onchange = () => play("state");
+$("varied").onclick = () => ((seed = (seed + 1) % 1000000), ($("seed").value = seed), play("state"));
+const invent = () => sound.act(DO.improvise, +$("invent").checked, +$("gameState").value, 0);
+$("gameState").onchange = invent;
+$("feelState").onchange = () => {
+  const feel = STATES[$("feelState").value - 1]?.feel || [0, 0, 0, 0];
+  const dials = [...document.querySelectorAll("[data-feel]")];
+  feel.forEach((v, i) => (dials[i].value = Math.round(100 * v)));
+  dials[0].onchange();
+};
 const SEND = {
   who: (v) => v !== "staged" && sound.act(DO.levels, ...WHO[v]),
   body: () => sound.act(DO.body, +value("body"), number("rosin"), 0),
@@ -442,6 +463,10 @@ $("lab").addEventListener("input", (e) => {
     if (mode === "circle" || mode === "comma") play(mode, sound.ms());
     return;
   }
+  if (k === "strings") {
+    if (mode === "comma") play(mode);
+    return;
+  }
   if (k === "look") {
     const v = value("look");
     worldBy = v === "staged" ? null : +v;
@@ -466,6 +491,7 @@ function release() {
   sound.act(DO.body, 0, 1, 0);
   if (other) play(mode, sound.ms());
 }
+$("invent").onchange = invent;
 $("release").onclick = release;
 $("labButton").onclick = () => show("lab", $("lab").hidden);
 $("labClose").onclick = () => show("lab", false);

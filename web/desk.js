@@ -431,7 +431,8 @@ class Desk {
 class Facets {
   constructor(canvas, w) {
     this.c = canvas;
-    this.names = new TextDecoder().decode(new Uint8Array(w.memory.buffer, w.names_at(), w.names())).split("\n");
+    const [at, size] = [w.names_at(), w.names()]; // may move the memory, so first
+    this.names = new TextDecoder().decode(new Uint8Array(w.memory.buffer, at, size)).split("\n");
   }
   draw(rows, row) {
     const c = this.c,

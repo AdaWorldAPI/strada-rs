@@ -5,8 +5,11 @@
 //! performance and replay it sample by sample. This is the shape of A2UI's
 //! `ActionInvoke` (behaviour by address, never a handler), kept free of its crates.
 
+use crate::bow::{D, G};
 use crate::circle::Fifths;
+use crate::compose::compose;
 use crate::ear::Listens;
+use crate::qualia::STATES;
 use crate::sid::{Clock, Write};
 use crate::stage::{Body, Hand, Mix, Stage, circle_mix};
 use crate::tune::{Tune, long_notes, two_tones, unclosed_circle};
@@ -27,20 +30,42 @@ pub enum Piece {
     Unison,
     /// Writes arrive from outside while it plays.
     Live,
+    /// The comma between an open D string and a G string stopped a fifth up.
+    Strings,
+    /// Its control.
+    StringsClosed,
+    /// The piece of one of the musical states.
+    State(u8),
 }
 
 impl Piece {
-    /// Pieces by number.
-    pub const ALL: [Piece; 6] = [Piece::Circle, Piece::Closed, Piece::Long, Piece::Comma, Piece::Unison, Piece::Live];
+    /// The piece with this number. From 8 on they are those of `qualia::STATES`.
+    pub fn at(n: usize) -> Option<Piece> {
+        const FIRST: [Piece; 8] = [
+            Piece::Circle,
+            Piece::Closed,
+            Piece::Long,
+            Piece::Comma,
+            Piece::Unison,
+            Piece::Live,
+            Piece::Strings,
+            Piece::StringsClosed,
+        ];
+        let state = || n.checked_sub(FIRST.len()).filter(|k| *k < STATES.len()).map(|k| Piece::State(k as u8));
+        FIRST.get(n).copied().or_else(state)
+    }
 
-    fn tune(self) -> Option<Tune> {
+    fn tune(self, seed: u64) -> Option<Tune> {
         match self {
             Piece::Circle => Some(unclosed_circle(Fifths::Pure)),
             Piece::Closed => Some(unclosed_circle(Fifths::Tempered)),
             Piece::Long => Some(long_notes()),
-            Piece::Comma => Some(two_tones(Fifths::Pure)),
-            Piece::Unison => Some(two_tones(Fifths::Tempered)),
+            Piece::Comma => Some(two_tones(Fifths::Pure, 220.0)),
+            Piece::Unison => Some(two_tones(Fifths::Tempered, 220.0)),
+            Piece::Strings => Some(two_tones(Fifths::Pure, D.open)),
+            Piece::StringsClosed => Some(two_tones(Fifths::Tempered, D.open)),
             Piece::Live => None,
+            Piece::State(k) => Some(compose(STATES.get(usize::from(k))?, seed)),
         }
     }
 }
@@ -52,7 +77,7 @@ pub enum Action {
     Release,
     /// Levels of chip, wood and bow.
     Levels,
-    /// Which body (0 golden, 1 earthy, 2 locked) and how much rosin.
+    /// Which body (0 golden, 1 earthy, 2 locked, more: golden with so many resonances) and how much rosin.
     Body,
     /// Factors on bow force and speed, shift of the contact point.
     Touch,
@@ -82,11 +107,14 @@ pub enum Action {
     Room,
     /// Which ear steadies the hands: 0 none, 1 the own, 2 another player's.
     Ear,
+    /// Whether the first two players phrase and invent (0 or 1), and in which
+    /// state of `qualia::STATES`, counted from 1; 0 is none.
+    Improvise,
 }
 
 impl Action {
     /// Actions in the order of their addresses.
-    pub const ALL: [Action; 17] = [
+    pub const ALL: [Action; 18] = [
         Action::Release,
         Action::Levels,
         Action::Body,
@@ -104,6 +132,7 @@ impl Action {
         Action::Sway,
         Action::Room,
         Action::Ear,
+        Action::Improvise,
     ];
 }
 
@@ -130,8 +159,11 @@ pub struct Director {
 impl Director {
     /// Put a piece on the stage.
     pub fn new(piece: Piece, seed: u64) -> Self {
-        let tune = piece.tune();
-        let stage = tune.as_ref().map_or_else(|| Stage::new(Clock::Pal, seed), |t| Stage::with_tune(t, seed));
+        let tune = piece.tune(seed);
+        let mut stage = tune.as_ref().map_or_else(|| Stage::new(Clock::Pal, seed), |t| Stage::with_tune(t, seed));
+        if matches!(piece, Piece::Strings | Piece::StringsClosed) {
+            stage.strings = [None, Some(G), Some(D)];
+        }
         let length = tune.map_or(u64::MAX, |t| (t.seconds() * 1000.0) as u64);
         Director { stage, piece, held: Held::default(), length }
     }
@@ -164,7 +196,12 @@ impl Director {
             }
             Action::Levels => self.held.levels = Some([unit(a), unit(b), unit(c)]),
             Action::Body => {
-                let body = [Body::Golden, Body::Earthy, Body::Locked][(a.max(0.0) as usize).min(2)];
+                let body = match a.clamp(0.0, 131.0) as u8 {
+                    0 => Body::Golden,
+                    1 => Body::Earthy,
+                    2 => Body::Locked,
+                    n => Body::Few(n),
+                };
                 self.stage.rebuild(body, b.clamp(0.0, 3.0));
             }
             Action::Touch => {
@@ -191,6 +228,10 @@ impl Director {
             Action::Knock => self.stage.knock(a.clamp(0.0, 30.0)),
             Action::Turn => self.stage.turn(0),
             Action::Sway => self.stage.touch.sway = a.clamp(0.0, 3.0),
+            Action::Improvise => {
+                let state = (b >= 1.0).then(|| STATES.get(b as usize - 1)).flatten();
+                self.stage.improvise(a != 0.0, state);
+            }
             Action::Room => self.held.room = Some(unit(a)),
             Action::Ear => {
                 self.stage.listens = [Listens::Deaf, Listens::Itself, Listens::Another][(a.max(0.0) as usize).min(2)]
@@ -220,9 +261,17 @@ impl Director {
                 world: 0.9,
                 ..Mix::CHIP
             },
-            Piece::Comma | Piece::Unison => {
+            Piece::Comma | Piece::Unison | Piece::Strings | Piece::StringsClosed => {
                 Mix { chip: [0.5; 3], bow: [0.0, 1.0, 1.0], room: 0.4, world: 1.0, ..Mix::CHIP }
             }
+            Piece::State(_) => Mix {
+                chip: [0.0; 3],
+                bow: [1.0, 0.75, 0.8],
+                room: 0.6,
+                world: 1.0,
+                scene: Scene { spread: 6.0, ..Scene::default() },
+                ..Mix::CHIP
+            },
             Piece::Live => Mix { bow: [1.0, 0.0, 0.0], chip: [0.0, 0.7, 0.9], scene: wide, ..Mix::CHIP },
         };
         let h = &self.held;
@@ -311,5 +360,28 @@ mod tests {
         let r = d.stage.registers();
         assert_eq!((r.word(1), r.word(2)), (Clock::Pal.word(223.001_518), Clock::Pal.word(220.0)));
         assert_eq!(d.stage.now(), 98_000);
+    }
+
+    #[test]
+    fn on_two_strings_the_fourth_partial_of_the_comma_stands_still() {
+        use crate::observe::beating;
+        let depth = |piece: Piece, base: f64| {
+            let mut d = Director::new(piece, 7);
+            d.act(15, 0.0, 0.0, 0.0);
+            d.act(1, 0.0, 0.0, 1.0);
+            let mut out = [[0.0; 2]; FRAME];
+            let mut x = Vec::new();
+            for ms in 0..8_000 {
+                d.render(&mut out);
+                if ms >= 2_000 {
+                    x.extend(out.iter().map(|s| f64::from(s[0])));
+                }
+            }
+            let comma = base * (531_441.0 / 524_288.0 - 1.0);
+            [1.0, 4.0].map(|k| beating(&x, k * (base + 0.5 * comma), 0.8 * k * comma, 1.2 * k * comma).1)
+        };
+        let (same, two) = (depth(Piece::Comma, 220.0), depth(Piece::Strings, D.open));
+        assert!(same[0] > 0.4 && same[1] > 0.3, "{same:?}");
+        assert!(two[0] > 0.4 && two[1] < 0.1, "{two:?}");
     }
 }

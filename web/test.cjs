@@ -135,6 +135,13 @@ const tests = {
     await page.waitForFunction(() => sound.ms() > 2500, null, { timeout: 90000 });
     const r = await page.evaluate(() => ({ slips: sound.looks.at(-1).look[20], loud: Math.max(...sound.looks.map((l) => l.look[21])) }));
     assert(r.slips > 200 && r.loud > 0.01, JSON.stringify(r));
+    // the second violin invents: its bow moves although voice 1 of the game is nobody's solo
+    const invents = async (on) => {
+      await page.evaluate((on) => (($("invent").checked = on), $("invent").onchange()), on);
+      await page.waitForFunction((n) => sound.looks.at(-1).look[0] > n + 2, await page.evaluate(() => sound.looks.at(-1).look[0]), { timeout: 60000 });
+      return page.evaluate(() => sound.looks.slice(-150).map((l) => Math.round(12 * Math.log2(l.look[36] / 440))).join());
+    };
+    assert.notEqual(await invents(true), await invents(false));
     // notes arrive in time, on a slow machine after it has learned to start earlier
     await page.evaluate(() => (self.leads = []));
     await page
@@ -220,6 +227,25 @@ const tests = {
     await page.waitForFunction(() => desk.rows.length === 129 * 512 && /^Starwake/.test($("name").textContent));
   },
 
+  async "a state is a piece, and a feeling to play in"(page) {
+    await page.evaluate(() => (($("state219").value = 3), $("state219").onchange()));
+    await page.waitForFunction(() => sound.looks.at(-1)?.look[0] > 2 && sound.length > 30000, null, { timeout: 60000 });
+    const r = await page.evaluate(() => ({ name: $("name").textContent, loud: Math.max(...sound.looks.map((l) => l.look[21])), third: Math.max(...sound.looks.map((l) => l.look[61])), options: $("state219").options.length }));
+    assert(/slow burn/.test(r.name) && r.loud > 0.01 && r.third > 0.005 && r.options === 11, JSON.stringify(r));
+    await page.evaluate(() => $("varied").onclick());
+    await page.waitForFunction(() => sound.looks.at(-1)?.look[0] < 2 && sound.seed === 8, null, { timeout: 60000 });
+    // the same states for what she plays from memory: dials that can be seen and moved
+    const dials = await page.evaluate(() => {
+      self.desk = null;
+      const before = document.querySelectorAll("[data-feel]");
+      before[0].onchange = () => {};
+      $("feelState").value = 11;
+      $("feelState").onchange();
+      return [...before].map((d) => +d.value);
+    });
+    assert(dials[0] > 50 && dials[4] === 0, String(dials));
+  },
+
   async "every water can be drawn"(page) {
     await page.evaluate(() => play("lab"));
     for (let n = 1; n <= 6; n++) {
@@ -231,8 +257,8 @@ const tests = {
 
   async "it fits a phone"(page) {
     await page.setViewportSize({ width: 360, height: 740 });
-    for (const go of ["circle", "game", "lab"]) {
-      await page.evaluate((g) => document.querySelector(`#title [data-go=${g}]`).onclick(), go);
+    for (const go of ["circle", "game", "lab", "state"]) {
+      await page.evaluate((g) => document.querySelector(`[data-go=${g}]`).onclick(), go);
       await wait(250);
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), go);
       for (const b of await page.$$("nav button:visible")) {

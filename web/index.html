@@ -37,7 +37,7 @@ h1 { margin: 0; font-size: clamp(54px, 11vw, 150px); line-height: .9; letter-spa
 #acts span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 #acts button::after { content: ""; display: block; height: 3px; background: linear-gradient(90deg, var(--gold) calc(var(--done, 0) * 100%), var(--line) 0); }
 #gameBar { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; }
-#gameBar label { display: flex; align-items: center; gap: 10px; flex: 1 1 260px; max-width: 460px; }
+#gameBar label:not(.row) { display: flex; align-items: center; gap: 10px; flex: 1 1 260px; max-width: 460px; }
 #desk { display: grid; gap: 8px; padding: 12px; margin-inline: -12px; background: rgb(7 10 18 / .72); }
 #monitor { width: 100%; height: clamp(130px, 26vh, 260px); cursor: crosshair; }
 #play { font: 400 26px/1 Didot, "Bodoni 72", "Times New Roman", serif; min-width: 5.5ch; }
@@ -135,6 +135,7 @@ option { background: var(--night); }
       <span id="figuresBox" class="row push" hidden>Figures that return <span id="figures" class="row"></span></span>
     </div>
     <div id="feelings" class="row" data-in="memory" hidden>
+      <label class="row">As in the state <select id="feelState"></select></label>
       <label class="fader">Softer <input type="range" min="0" max="100" value="0" data-feel></label>
       <label class="fader">More hesitant <input type="range" min="0" max="100" value="0" data-feel></label>
       <label class="fader">More longing <input type="range" min="0" max="100" value="0" data-feel></label>
@@ -160,8 +161,14 @@ option { background: var(--night); }
       <button type="button" id="tab" class="push">Listen to a tab</button>
     </div>
   </div>
+  <div id="stateBar" class="row" hidden>
+    <label class="row">State <select id="state219"></select></label>
+    <button type="button" id="varied">Another line, the same harmony</button>
+  </div>
   <div id="gameBar" hidden>
     <label>Machine <input id="machine" type="range" min="0" max="100" value="0" aria-label="From the machine to the wood"> Wood</label>
+    <label class="row" id="inventBox"><input id="invent" type="checkbox" checked> The violins improvise</label>
+    <label class="row">in the state <select id="gameState"></select></label>
     <span id="state"></span>
     <button id="shield" type="button">Shield</button>
     <button id="again" type="button" hidden>Fly again</button>
@@ -174,6 +181,7 @@ option { background: var(--night); }
     <button type="button" data-go="game">The game</button>
     <button type="button" data-go="comma">The comma</button>
     <button type="button" data-go="lab">Long notes</button>
+    <button type="button" data-go="state">States</button>
     <button type="button" id="mine" data-file>Your own music</button>
     <span class="row push"><label class="row">Water <select id="water"></select></label>
     <label class="row"><input type="checkbox" id="auto"> Change by itself</label>
@@ -236,7 +244,10 @@ option { background: var(--night); }
     </fieldset>
     <fieldset><legend>Wood and room</legend>
       <div class="pick">
-        <label><input type="radio" name="body" value="0" checked> Golden</label>
+        <label><input type="radio" name="body" value="0" checked> Golden, 131 resonances</label>
+        <label><input type="radio" name="body" value="60"> 60</label>
+        <label><input type="radio" name="body" value="30"> 30</label>
+        <label><input type="radio" name="body" value="12"> 12, a pupil's violin</label>
         <label><input type="radio" name="body" value="1"> Earthy</label>
         <label><input type="radio" name="body" value="2"> Locked</label>
       </div>
@@ -246,6 +257,10 @@ option { background: var(--night); }
       <div class="pick">
         <label><input type="radio" name="fifths" value="open" checked> Pure, 3 Hz left over</label>
         <label><input type="radio" name="fifths" value="closed"> Tempered, closed</label>
+      </div>
+      <div class="pick">
+        <label><input type="radio" name="strings" value="same" checked> The comma on two G strings</label>
+        <label><input type="radio" name="strings" value="two"> On an open D and a stopped G</label>
       </div>
       <canvas id="scope" width="660" height="104" aria-label="Loudness of the low notes over three seconds"></canvas>
       <p>Loudness of the low notes over the last three seconds. Heard best in The comma and in act five of The circle.</p>
