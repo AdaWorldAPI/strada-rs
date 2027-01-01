@@ -4,7 +4,7 @@
 //! The page has one key a line, so chords have to be dealt out. The highest tone goes to
 //! the first line, the lowest to the last, and whoever is free takes the others.
 
-use crate::band::{HOLD, LINES, Page, STEPS};
+use crate::band::{HOLD, LINES, Page, STEPS, empty};
 
 /// A note of a file, in steps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,10 +18,10 @@ pub struct Note {
 }
 
 /// What stands on the music stand.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct Score {
     /// The notes.
-    pub page: Page,
+    pub page: Box<Page>,
     /// Steps in use.
     pub steps: usize,
     /// Steps in a beat.
@@ -151,8 +151,8 @@ fn split(f: &File) -> usize {
         f.notes.iter().map(|x| x[1] as f64 / f.beat * n as f64).filter(|s| (s - s.round()).abs() > 0.06).count()
     };
     // the coarsest that misses hardly more than the finest does
-    let least = miss(12).min(miss(8)).min(miss(4));
-    [4, 8, 12].into_iter().find(|n| miss(*n) <= least + f.notes.len() / 50).unwrap_or(4)
+    let least = miss(24).min(miss(8));
+    [4, 8, 12, 24].into_iter().find(|n| miss(*n) <= least + f.notes.len() / 50).unwrap_or(4)
 }
 
 /// Put a MIDI file on the page, as much of it as there is room for. `None` if it is none
@@ -187,7 +187,7 @@ pub fn deal(mut notes: Vec<Note>, split: usize, tempo: f64) -> Score {
     }
     notes.sort_by_key(|n| (n.from, core::cmp::Reverse(n.key), core::cmp::Reverse(n.long)));
     notes.dedup_by_key(|n| (n.from, n.key));
-    let mut page: Page = [[0; STEPS]; LINES];
+    let mut page = empty();
     // until when a line is busy, and with which key
     let mut busy = [(0usize, 0u8); LINES];
     const BASS: usize = LINES - 1;
@@ -228,6 +228,65 @@ pub fn deal(mut notes: Vec<Note>, split: usize, tempo: f64) -> Score {
     Score { page, steps: end.next_multiple_of(split).min(STEPS), split, tempo }
 }
 
+/// From this beat on: how many times the tempo, and which organ stops.
+pub struct Turn {
+    /// Beat of the piece, from 0.
+    pub beat: usize,
+    /// Factor on the tempo.
+    pub pace: f64,
+    /// Stops, a bit each.
+    pub stops: u16,
+}
+
+const fn turn(beat: usize, pace: f64, stops: u16) -> Turn {
+    Turn { beat, pace, stops }
+}
+
+/// Toccata and Fugue in D minor. Bach left no stops in this piece and hardly a word about
+/// its tempo, so this is one way among many: everything for the chords, little for the runs
+/// between them, and a fugue that grows each time the pedal enters.
+const TOCCATA: [Turn; 29] = {
+    const ALL: u16 = 0b1_1111_1111;
+    const PLENUM: u16 = 0b0_1011_1111;
+    const BRIGHT: u16 = 0b0_0011_1100;
+    const CLEAR: u16 = 0b0_0010_1100;
+    const SOFT: u16 = 0b0_0000_1100;
+    const ALONE: u16 = 0b0_0000_0100;
+    [
+        turn(0, 0.85, ALL),
+        turn(12, 1.10, BRIGHT),
+        turn(36, 0.90, ALL),
+        turn(46, 1.10, CLEAR),
+        turn(60, 0.95, ALL),
+        turn(88, 1.15, BRIGHT),
+        turn(104, 0.85, ALL),
+        // the fugue
+        turn(118, 1.30, CLEAR),
+        turn(152, 1.30, BRIGHT),
+        turn(204, 1.30, PLENUM),
+        turn(228, 1.32, SOFT),
+        turn(264, 1.32, ALONE),
+        turn(280, 1.32, CLEAR),
+        turn(292, 1.35, ALONE),
+        turn(316, 1.35, SOFT),
+        turn(340, 1.30, PLENUM),
+        turn(372, 1.32, CLEAR),
+        turn(388, 1.32, SOFT),
+        turn(432, 1.30, PLENUM),
+        turn(456, 1.32, SOFT),
+        turn(476, 1.28, PLENUM),
+        // and the free end
+        turn(504, 0.80, ALL),
+        turn(508, 1.20, BRIGHT),
+        turn(516, 0.70, ALL),
+        turn(530, 1.20, BRIGHT),
+        turn(540, 0.95, ALL),
+        turn(544, 1.25, ALL),
+        turn(560, 0.55, ALL),
+        turn(568, 0.45, ALL),
+    ]
+};
+
 /// A concert that is already there: how it is played, and its notes.
 pub struct Concert {
     /// Who wrote what.
@@ -242,18 +301,25 @@ pub struct Concert {
     pub stops: (u16, bool),
     /// From a parlour at 0 to a cathedral at 1.
     pub room: f64,
-    /// Steps in a beat, then the lines one after another.
+    /// Changes of tempo and stops on the way.
+    pub turns: &'static [Turn],
+    /// Steps in a beat, number of steps, then the lines one after another in runs of three
+    /// bytes: a key and how long it lasts.
     notes: &'static [u8],
 }
 
 impl Concert {
     /// The notes of it.
     pub fn score(&self) -> Score {
-        let (split, lines) = (usize::from(self.notes[0]), &self.notes[1..]);
-        let steps = lines.len() / LINES;
-        let mut page: Page = [[0; STEPS]; LINES];
-        for (line, from) in page.iter_mut().zip(lines.chunks_exact(steps)) {
-            line[..steps].copy_from_slice(from);
+        let (head, runs) = self.notes.split_at(3);
+        let (split, steps) = (usize::from(head[0]), usize::from(u16::from_le_bytes([head[1], head[2]])));
+        let mut page = empty();
+        let (mut line, mut at) = (0, 0);
+        for &[key, a, b] in runs.as_chunks::<3>().0 {
+            let to = at + usize::from(u16::from_le_bytes([a, b]));
+            page[line][at..to].fill(key.min(HOLD));
+            page[line][at] = key;
+            (line, at) = if to < steps { (line, to) } else { (line + 1, 0) };
         }
         Score { page, steps, split, tempo: self.tempo[0] }
     }
@@ -275,15 +341,17 @@ pub const CONCERTS: [Concert; 8] = [
         parts: [0; 4],
         stops: (0, true),
         room: 0.85,
+        turns: &[],
         notes: notes!("brandenburg2"),
     },
     Concert {
-        name: "Bach: Toccata in D minor",
+        name: "Bach: Toccata and Fugue in D minor",
         tempo: [58.0, 1.0],
         levels: [0.0, 0.0, 0.0, 1.0],
         parts: [0; 4],
-        stops: (0b1_1111_1111, false),
+        stops: (0, true),
         room: 1.0,
+        turns: &TOCCATA,
         notes: notes!("toccata"),
     },
     Concert {
@@ -293,6 +361,7 @@ pub const CONCERTS: [Concert; 8] = [
         parts: [0, 0, 0, 0],
         stops: (0, true),
         room: 0.45,
+        turns: &[],
         notes: notes!("king"),
     },
     Concert {
@@ -302,6 +371,7 @@ pub const CONCERTS: [Concert; 8] = [
         parts: [0; 4],
         stops: (0b100, false),
         room: 0.35,
+        turns: &[],
         notes: notes!("brandenburg5"),
     },
     Concert {
@@ -311,6 +381,7 @@ pub const CONCERTS: [Concert; 8] = [
         parts: [0; 4],
         stops: (0b0_0010_1110, false),
         room: 0.55,
+        turns: &[],
         notes: notes!("fifth"),
     },
     Concert {
@@ -320,6 +391,7 @@ pub const CONCERTS: [Concert; 8] = [
         parts: [0; 4],
         stops: (0b100, false),
         room: 0.2,
+        turns: &[],
         notes: notes!("turca"),
     },
     Concert {
@@ -329,6 +401,7 @@ pub const CONCERTS: [Concert; 8] = [
         parts: [0; 4],
         stops: (0b1100, false),
         room: 0.5,
+        turns: &[],
         notes: notes!("double"),
     },
     Concert {
@@ -338,6 +411,7 @@ pub const CONCERTS: [Concert; 8] = [
         parts: [0, 2, 1, 2],
         stops: (0b1100, false),
         room: 0.8,
+        turns: &[],
         notes: notes!("prelude"),
     },
 ];
@@ -392,6 +466,20 @@ mod tests {
         // 84 had the first line until 88 came, and does not come back after it
         assert_eq!(s.page[0][..8], [84, 1, 88, 1, 0, 0, 0, 0]);
         assert_eq!(s.page[LINES - 1][0], 36);
+    }
+
+    #[test]
+    fn the_toccata_is_whole_and_ends_as_it_should() {
+        let c = &CONCERTS[1];
+        let s = c.score();
+        // 143 bars, and a last chord of a whole bar on D
+        assert_eq!((s.split, s.steps), (24, 143 * 4 * 24));
+        assert_eq!(s.page[LINES - 1][142 * 96], 38);
+        assert_eq!(s.page[LINES - 1][s.steps - 1], HOLD);
+        assert!(c.turns.is_sorted_by_key(|t| t.beat) && c.turns.last().unwrap().beat < 572);
+        let seconds: f64 =
+            (0..572).map(|b| 60.0 / c.tempo[0] / c.turns.iter().take_while(|t| t.beat <= b).last().unwrap().pace).sum();
+        assert!((450.0..600.0).contains(&seconds), "{seconds}");
     }
 
     #[test]

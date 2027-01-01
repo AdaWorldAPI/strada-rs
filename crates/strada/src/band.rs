@@ -3,7 +3,7 @@
 //!
 //! The notes stand in one fixed page of memory: [`LINES`] lines of [`STEPS`] bytes, read
 //! in place while it plays. A byte is silence, "go on", or a key. Everything else a
-//! listener changes is a few numbers. After [`Band::new`] nothing is allocated.
+//! listener changes is a few numbers. While it plays nothing is allocated.
 //!
 //! Pipes, flute and piano are sums of partials ([`Tones`]), the strings are ndarray's
 //! bowed ones. Two things are left to the listener's ear. A fifth above the 16′ makes it
@@ -13,7 +13,7 @@
 
 use crate::bow::{Size, flowing_force};
 use crate::motion::Rng;
-use crate::score::{CONCERTS, Score};
+use crate::score::{CONCERTS, Score, Turn};
 use crate::stage::{LOOK, LOOK_PLAYER, rooted};
 use crate::{FRAME, RATE, SOUND};
 use core::f64::consts::TAU;
@@ -21,13 +21,18 @@ use ndarray::hpc::audio::bowed::{BowFrame, Violin, ViolinPreset};
 
 /// Lines of the sequencer: the first is the melody, the last the bass.
 pub const LINES: usize = 8;
-/// Steps of a line.
-pub const STEPS: usize = 1536;
+/// Steps of a line: nearly ten minutes of the finest notes here, 24 to a beat.
+pub const STEPS: usize = 13_824;
 /// A step that goes on with the note before it. Zero is silence, more are MIDI keys.
 pub const HOLD: u8 = 1;
 
 /// The notes: one page, never moved.
 pub type Page = [[u8; STEPS]; LINES];
+
+/// A page with nothing on it.
+pub fn empty() -> Box<Page> {
+    vec![[0; STEPS]; LINES].into_boxed_slice().try_into().expect("as many lines as asked for")
+}
 
 const BASS: usize = LINES - 1;
 const LANES: usize = 8;
@@ -310,11 +315,13 @@ impl Hall {
 
 /// The band, its sequencer and its room.
 pub struct Band {
-    page: Page,
+    page: Box<Page>,
     /// Beats a minute, and how many times faster at the end.
     tempo: [f64; 2],
     /// Steps in a beat.
     split: usize,
+    /// Where tempo and stops change, see [`Turn`].
+    turns: &'static [Turn],
     /// First step, the one after the last, and steps of silence before it begins again.
     span: [usize; 3],
     place: f64,
@@ -354,7 +361,8 @@ impl Band {
             Bow { line, size, violin: Violin::new(&p, seed + n), dir: 1.0, out: [[0.0; 2]; FRAME], e: 0.0, still: 0 }
         };
         let mut band = Band {
-            page: [[0; STEPS]; LINES],
+            page: empty(),
+            turns: &[],
             tempo: [92.0, 1.0],
             split: 4,
             span: [0, STEPS, 0],
@@ -411,10 +419,10 @@ impl Band {
     }
 
     /// Put a score on the stand and begin with it.
-    pub fn stand(&mut self, s: &Score) {
-        (self.page, self.split, self.tempo) = (s.page, s.split, [s.tempo, 1.0]);
-        // two seconds or so for the walls
-        self.span = [0, s.steps, (s.tempo / 20.0).ceil() as usize * s.split];
+    pub fn stand(&mut self, s: Score) {
+        (self.page, self.split, self.tempo, self.turns) = (s.page, s.split, [s.tempo, 1.0], &[]);
+        // four seconds or so for the walls
+        self.span = [0, s.steps, (s.tempo / 15.0).ceil() as usize * s.split];
         (self.place, self.step) = (0.0, None);
         self.lines.iter_mut().for_each(|l| l.open = false);
     }
@@ -422,16 +430,28 @@ impl Band {
     /// Concert `n` of [`CONCERTS`], in the way it is meant to be played.
     pub fn concert(&mut self, n: usize) {
         let c = &CONCERTS[n.min(CONCERTS.len() - 1)];
-        self.stand(&c.score());
+        self.stand(c.score());
+        self.turns = c.turns;
         (self.tempo, self.level, self.alone) = (c.tempo, c.levels, c.stops.1);
         self.part = c.parts.map(Part::at);
         self.stops = if self.alone { drawn(0) } else { c.stops.0 };
         self.room(c.room);
     }
 
+    /// Go on from this step.
+    pub fn place(&mut self, step: usize) {
+        (self.place, self.step) = (step.clamp(self.span[0], self.span[1] - 1) as f64 - self.span[0] as f64, None);
+        self.lines.iter_mut().for_each(|l| l.open = false);
+    }
+
+    /// What the score says about this step.
+    fn turn(&self, step: usize) -> Option<&'static Turn> {
+        self.turns.iter().take_while(|t| t.beat * self.split <= step).last()
+    }
+
     /// An empty page of four bars that go round without a pause.
     pub fn clear(&mut self) {
-        self.stand(&Score { page: [[0; STEPS]; LINES], steps: 64, split: 4, tempo: 120.0 });
+        self.stand(Score { page: empty(), steps: 64, split: 4, tempo: 120.0 });
         self.span[2] = 0;
     }
 
@@ -512,7 +532,7 @@ impl Band {
         let begins = step != self.step;
         self.step = step;
         if let (true, true, Some(s)) = (begins, self.alone, step) {
-            self.stops = drawn(4 * (s - from) / (to - from));
+            self.stops = self.turn(s).map_or_else(|| drawn(4 * (s - from) / (to - from)), |t| t.stops);
         }
         let left = 1.0 - self.place.fract();
         for (v, l) in self.lines.iter_mut().enumerate() {
@@ -543,7 +563,8 @@ impl Band {
         // slowly faster, most of it late
         let gone = (self.place / (to - from) as f64).min(1.0);
         let faster = 1.0 + (self.tempo[1] - 1.0) * gone * gone;
-        self.place += self.tempo[0] * faster * self.split as f64 / 60_000.0;
+        let pace = self.turn(from + whole).map_or(1.0, |t| t.pace);
+        self.place += self.tempo[0] * pace * faster * self.split as f64 / 60_000.0;
         let long = (to - from + rest) as f64;
         if self.place >= long {
             self.place -= long;
@@ -983,8 +1004,9 @@ mod tests {
     fn places_and_keys_that_do_not_exist_are_refused() {
         let mut b = Band::new(1);
         assert!(!b.write(LINES, 0, 60) && !b.write(0, STEPS, 60) && !b.write(0, 0, 5) && !b.write(0, 0, 120));
-        assert!(*b.page() == CONCERTS[0].score().page);
-        b.span(5000, 0, 9999);
+        assert!(*b.page() == *CONCERTS[0].score().page);
+        b.place(99_999);
+        b.span(50_000, 0, 99_999);
         b.tempo(1e9);
         play(&mut b, 300);
     }

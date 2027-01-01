@@ -1,7 +1,7 @@
 //! Puts a MIDI file on the band's page: `bake in.mid out.page split from-beat to-beat [track ...]`.
 //! With tracks named, each has a line of its own, the last one the bass; otherwise the
 //! tones are dealt out.
-use strada::band::{HOLD, LINES, STEPS};
+use strada::band::{HOLD, LINES, STEPS, empty};
 use strada::score::{Note, deal, tracks};
 
 fn main() {
@@ -21,7 +21,7 @@ fn main() {
     let page = if named.is_empty() {
         deal(cut(&all.concat()), split, 100.0).page
     } else {
-        let mut page = [[0; STEPS]; LINES];
+        let mut page = empty();
         for (i, t) in named.iter().enumerate() {
             let line = if i + 1 == named.len() { LINES - 1 } else { i };
             for x in cut(&all[*t]) {
@@ -31,7 +31,14 @@ fn main() {
         }
         page
     };
+    // runs of a key, or of silence, and how long they last
     let mut out = vec![split as u8];
-    page.iter().for_each(|l| out.extend(&l[..steps]));
+    out.extend((steps as u16).to_le_bytes());
+    for l in page.iter() {
+        for run in l[..steps].chunk_by(|a, b| *b == (*a).min(HOLD)) {
+            out.push(run[0]);
+            out.extend((run.len() as u16).to_le_bytes());
+        }
+    }
     std::fs::write(&a[1], out).unwrap();
 }

@@ -132,11 +132,13 @@ pub enum Action {
     Span,
     /// The notes on the stand: a concert of `score::CONCERTS` from 1, or 0, an empty page.
     Score,
+    /// Go on from this step.
+    Place,
 }
 
 impl Action {
     /// Actions in the order of their addresses.
-    pub const ALL: [Action; 24] = [
+    pub const ALL: [Action; 25] = [
         Action::Release,
         Action::Levels,
         Action::Body,
@@ -161,6 +163,7 @@ impl Action {
         Action::Tempo,
         Action::Span,
         Action::Score,
+        Action::Place,
     ];
 }
 
@@ -275,6 +278,7 @@ impl Director {
                 Action::Stops => band.stops(n.min(65_535) as u16, b != 0.0),
                 Action::Tempo => band.tempo(a),
                 Action::Span => band.span(n, m, k),
+                Action::Place => band.place(n),
                 Action::Score if n == 0 => band.clear(),
                 Action::Score => band.concert(n - 1),
                 Action::Room => band.room(a),
@@ -331,7 +335,13 @@ impl Director {
             }
             Action::Room => self.held.room = Some(unit(a)),
             // for the band alone
-            Action::Step | Action::Player | Action::Stops | Action::Tempo | Action::Span | Action::Score => {}
+            Action::Step
+            | Action::Player
+            | Action::Stops
+            | Action::Tempo
+            | Action::Span
+            | Action::Score
+            | Action::Place => {}
             Action::Ear => {
                 self.stage.listens = [Listens::Deaf, Listens::Itself, Listens::Another][(a.max(0.0) as usize).min(2)]
             }

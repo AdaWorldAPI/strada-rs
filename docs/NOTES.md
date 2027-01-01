@@ -655,7 +655,7 @@ string nothing couples the two waves. Long tones on this instrument are bad on e
 ## The band
 
 Piano, organ, flute and bowed strings under a tracker. `band.rs` plays one fixed page, 8 lines
-of 1536 steps, a byte each: silence, "goes on", or a key. Nothing is allocated while it plays,
+of 13 824 steps, a byte each: silence, "goes on", or a key. Nothing is allocated while it plays,
 and edits, stops and MIDI files are numbered deeds like everything else, so a take can be
 rendered again to the bit.
 
@@ -676,5 +676,9 @@ are sums of partials made to sound plausible, not simulations and not fitted to 
 
 Concerts are MIDI files of Mutopia's public domain editions, put on the page by
 `examples/bake.rs`: BWV 1047, 565, 1050, 1043 and 846, Beethoven's Fifth, Grieg's Mountain King,
-Mozart's Rondo alla Turca. They are beginnings, except the Mountain King and the Prelude, and the last chord of
+Mozart's Rondo alla Turca. The Toccata and Fugue, the Mountain King and the Prelude are whole, the others are beginnings, and the last chord of
 BWV 1047 is held. Chords are dealt to eight lines, so the thickest lose a tone.
+
+The Toccata and Fugue has 143 bars and lasts about nine minutes. Its runs and triplets need 24 steps a
+beat; the tracker shows every third. Stops and tempo change at 29 places (`score::TOCCATA`).
+Bach left neither, so that is a reading and not a source.
