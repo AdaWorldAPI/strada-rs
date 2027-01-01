@@ -4,3 +4,4 @@
 __pycache__
 .venv
 Cargo.lock
+node_modules
