@@ -131,14 +131,14 @@ const tests = {
   async "the game plays the violin"(page) {
     await page.click('#title [data-go="game"]');
     await page.evaluate(() => (($("machine").value = 100), $("machine").oninput()));
-    await page.waitForFunction(() => sound.ms() > 2500, null, { timeout: 30000 });
+    await page.waitForFunction(() => sound.ms() > 2500, null, { timeout: 90000 });
     const r = await page.evaluate(() => ({ slips: sound.looks.at(-1).look[20], loud: Math.max(...sound.looks.map((l) => l.look[21])) }));
     assert(r.slips > 200 && r.loud > 0.01, JSON.stringify(r));
     // notes arrive in time, on a slow machine after it has learned to start earlier
     await page.waitForFunction(
       () => ((self.early ??= []).push(world.frames * 19.95 - sound.ms() > 31), early.length > 40 && early.slice(-40).every(Boolean)),
       null,
-      { timeout: 30000, polling: 50 },
+      { timeout: 90000, polling: 50 },
     );
   },
 

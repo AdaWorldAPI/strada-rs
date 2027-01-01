@@ -498,7 +498,7 @@ class Monitor {
     }
     const now = desk.place() * 100,
       first = Math.round(now) - 300,
-      high = H * 0.72;
+      high = H * 0.66;
     const px = image.data;
     for (let x = 0; x < 600; x++) {
       const t = first + x,
@@ -577,34 +577,33 @@ class Monitor {
         g.fill();
       }
     }
-    // strokes: how long, which way, how strong
-    const base = H * 0.97,
-      tall = H * 0.2;
-    g.fillStyle = "rgb(240 233 220 / .10)";
-    g.fillRect(0, high, W, 1 * dpr);
-    desk.strokes.forEach((s, i) => {
-      const end = desk.strokes[i + 1] ?? desk.n;
-      if (end < first || s > first + 600) return;
-      g.beginPath();
-      g.moveTo(X(s), base);
-      let last = s;
-      for (let t = s; t < end && lanes[4 * t] > 0; t += 2) {
-        g.lineTo(X(t), base - tall * clamp(1 + lanes[4 * t + 1] / 26, 0.04, 1));
-        last = t;
-      }
-      g.lineTo(X(last), base);
-      const live = now >= s && now < end;
-      g.fillStyle = i % 2 ? (live ? "#8fe3f2" : "rgb(143 227 242 / .38)") : live ? "#ffc65c" : "rgb(255 198 92 / .38)";
-      g.fill();
-      // the players' own signs for down and up
-      g.strokeStyle = "#f0e9dc";
-      g.lineWidth = 1.5 * dpr;
-      const [x, y, u] = [X(s) + 2 * dpr, high + 5 * dpr, 7 * dpr];
-      g.beginPath();
-      if (i % 2) g.moveTo(x, y), g.lineTo(x + u / 2, y + u), g.lineTo(x + u, y);
-      else g.moveTo(x, y + u), g.lineTo(x, y), g.lineTo(x + u, y), g.lineTo(x + u, y + u);
-      g.stroke();
-    });
+    // the bow: the line is the speed of her hand, down-bows above the middle and up-bows
+    // below, through rest at every turn. Behind it how loud the recording is, with a
+    // tick where a stroke begins. Which way the violinist went cannot be heard.
+    const rest = (high + H) / 2,
+      tall = (H - high) * 0.46,
+      from = Math.max(0, first),
+      to = Math.min(desk.n, first + 600),
+      loud = [];
+    let y = 0;
+    for (let t = from; t < to; t++) loud.push((y += 0.4 * ((lanes[4 * t] > 0 ? clamp(1 + lanes[4 * t + 1] / 26, 0.04, 1) : 0) - y)));
+    g.fillStyle = "rgb(143 227 242 / .26)";
+    g.beginPath();
+    g.moveTo(X(from), rest);
+    for (let i = 0; i < loud.length; i++) g.lineTo(X(from + i), rest - tall * loud[i]);
+    for (let i = loud.length; i--; ) g.lineTo(X(from + i), rest + tall * loud[i]);
+    g.fill();
+    g.fillStyle = "rgb(240 233 220 / .22)";
+    g.fillRect(0, high, W, dpr);
+    g.fillRect(0, rest, W, dpr);
+    g.fillStyle = "#f0e9dc";
+    for (const s of desk.strokes) if (s >= from && s < to) g.fillRect(X(s), high, 1.5 * dpr, 7 * dpr);
+    const moves = desk.played.filter((p) => p[0] >= first && p[0] <= now);
+    g.strokeStyle = "#ffc65c";
+    g.lineWidth = 2.5 * dpr;
+    g.beginPath();
+    moves.forEach((p, i) => g[i && p[0] - moves[i - 1][0] < 6 ? "lineTo" : "moveTo"](X(p[0]), rest - tall * clamp(p[2] / 2, -1, 1)));
+    g.stroke();
     g.fillStyle = "#f0e9dc";
     g.fillRect(W / 2 - dpr / 2, 0, dpr, H);
   }

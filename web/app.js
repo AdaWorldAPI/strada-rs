@@ -173,11 +173,10 @@ function readings(time) {
   const t = Math.round(desk.place() * 100),
     hz = desk.lanes?.[4 * t];
   if (!hz) return void ($("play").textContent = $("how").textContent = "");
-  const n = note(hz),
-    i = desk.strokes.findLastIndex((s) => s <= t);
+  const n = note(hz);
   $("play").textContent = `${n.name} ${n.cents < 0 ? "−" : "+"}${Math.abs(n.cents)}`;
   const hers = desk.played.findLast((p) => p[0] <= t);
-  $("how").textContent = `${finger(n.midi)}, ${i % 2 ? "up" : "down"} bow` + (hers && hers[3] > 0.05 ? `. Strada: ${Math.abs(hers[2]).toFixed(2)} m/s, ${hers[3].toFixed(1)} N, ${(hers[4] * 100).toFixed(0)} % from the bridge` : "");
+  $("how").textContent = `${finger(n.midi)}` + (hers && hers[3] > 0.05 ? `. Strada: ${hers[2] > 0 ? "down" : "up"} bow, ${Math.abs(hers[2]).toFixed(2)} m/s, ${hers[3].toFixed(1)} N, ${(hers[4] * 100).toFixed(0)} % from the bridge` : "");
 }
 
 // ---- which water

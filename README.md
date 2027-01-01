@@ -8,7 +8,7 @@ writes. The water shows the field they make.
 `dist/strada.html` is the whole thing in one offline file of 721 KiB: instrument,
 score, picture and a playable 6502 game. Nothing in it is recorded.
 
-![A recording on the desk: its line in cyan, Strada's string in gold, the strokes below](docs/img/desk.jpg)
+![A recording on the desk: its line in cyan, Strada's string in gold, the movement of her bow below](docs/img/desk.jpg)
 
 | | |
 |---|---|
