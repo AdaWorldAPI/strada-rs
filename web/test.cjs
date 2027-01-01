@@ -16,8 +16,10 @@ const tests = {
     await wait(1500);
     const [b, u] = await clock();
     assert(b > a + 0.5 && Math.abs(b - a - (u - t)) < 0.03, `${b - a} s of music in ${u - t} s`);
+    await page.setViewportSize({ width: 900, height: 700 });
+    await wait(200);
     const box = page.viewportSize();
-    await page.mouse.move(box.width * 0.7, box.height * 0.62);
+    await page.mouse.move(box.width * 0.7, box.height * 0.6);
     await page.mouse.down();
     await wait(400);
     const heard = await page.evaluate(() => sound.looks.at(-1).look.slice(6, 8));
@@ -115,6 +117,66 @@ const tests = {
       null,
       { timeout: 30000, polling: 50 },
     );
+  },
+
+  async "a recording is followed and played along in time"(page) {
+    await page.evaluate(async () => {
+      // a fiddler who does not exist: eight notes over a held fifth, as a WAV file
+      const line = [440, 494, 523, 659, 587, 440, 392, 330],
+        n = 48000 * 10,
+        v = new DataView(new ArrayBuffer(44 + 4 * n));
+      const word = (at, s) => [...s].forEach((c, i) => v.setUint8(at + i, c.charCodeAt(0)));
+      word(0, "RIFF"), v.setUint32(4, 36 + 4 * n, true), word(8, "WAVEfmt ");
+      [16, 0x20001, 48000, 192000, 0x100004].forEach((x, i) => v.setUint32(16 + 4 * i, x, true));
+      word(36, "data"), v.setUint32(40, 4 * n, true);
+      for (let i = 0; i < n; i++) {
+        const t = i / 48000,
+          u = t % 0.6,
+          f = line[((t / 0.6) | 0) % 8];
+        let x = 0;
+        for (let h = 1; h < 8; h++) x += Math.sin(2 * Math.PI * f * h * t) / h;
+        x *= Math.min(1, u / 0.03, (0.6 - u) / 0.05);
+        const pad = Math.sin(2 * Math.PI * 110 * t) + Math.sin(2 * Math.PI * 165 * t);
+        v.setInt16(44 + 4 * i, 5000 * x + 1500 * pad, true);
+        v.setInt16(46 + 4 * i, 5000 * x - 1500 * pad, true);
+      }
+      self.line = line;
+      await listen(new File([v], "nobody.wav", { type: "audio/wav" }));
+    });
+    await page.waitForFunction(() => desk.lanes, null, { timeout: 60000 });
+    await page.evaluate(() => (($("split").checked = true), $("split").onchange(), desk.cue(1)));
+    await page.waitForFunction(() => desk.place() > 5, null, { timeout: 30000 });
+    const r = await page.evaluate(() => {
+      const near = (a, b) => Math.abs(1200 * Math.log2(a / b)) < 60;
+      const truth = (k) => ((k / 100) % 0.6 > 0.1 && (k / 100) % 0.6 < 0.5 ? line[((k / 60) | 0) % 8] : 0);
+      const heard = [...Array(desk.n).keys()].filter((k) => truth(k));
+      const played = desk.played.filter((p) => p[0] > 180 && truth(p[0]) && p[5] > 0.004);
+      return {
+        heard: heard.filter((k) => near(desk.lanes[4 * k], truth(k))).length / heard.length,
+        played: played.filter((p) => near(p[1], truth(p[0]))).length / played.length,
+        sounding: played.length,
+        pans: [desk.leftPan.pan.value, sound.pan.pan.value],
+        water: desk.hop / 100 - desk.place(),
+      };
+    });
+    assert(r.heard > 0.9 && r.played > 0.9 && r.sounding > 100, JSON.stringify(r));
+    assert(r.pans[0] < -0.9 && r.pans[1] > 0.9 && Math.abs(r.water) < 0.3, JSON.stringify(r));
+    await page.setViewportSize({ width: 360, height: 740 });
+    await wait(200);
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    // back to a piece: the recording is off and she stands in the middle again
+    await page.evaluate(() => play("lab"));
+    await wait(400);
+    assert(await page.evaluate(() => !desk.node && Math.abs(sound.pan.pan.value) < 0.1 && $("desk").hidden));
+  },
+
+  async "every water can be drawn"(page) {
+    await page.evaluate(() => play("lab"));
+    for (let n = 1; n <= 6; n++) {
+      await page.evaluate((n) => turnTo(n % VIEWS.length), n);
+      await page.waitForFunction((n) => show0 === n % VIEWS.length && !turnover, n, { timeout: 30000 });
+      assert.equal(await page.evaluate(() => water.gl.getError()), 0);
+    }
   },
 
   async "it fits a phone"(page) {

@@ -73,7 +73,7 @@ script = "\n".join(
         "  const own = Object.assign(document.createElement('canvas'), { width: 320, height: 200 });",
         "  return { querySelector: () => own, createElement: (t) => document.createElement(t) };",
         "})());",
-        *((web / f"{name}.js").read_text() for name in ["engine", "water", "world", "app"]),
+        *((web / f"{name}.js").read_text() for name in ["engine", "water", "world", "desk", "app"]),
     ]
 )
 assert "</script" not in script

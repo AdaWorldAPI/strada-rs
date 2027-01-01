@@ -35,6 +35,11 @@ h1 { margin: 0; font-size: clamp(54px, 11vw, 150px); line-height: .9; letter-spa
 #acts button::after { content: ""; display: block; height: 3px; background: linear-gradient(90deg, var(--gold) calc(var(--done, 0) * 100%), var(--line) 0); }
 #gameBar { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; }
 #gameBar label { display: flex; align-items: center; gap: 10px; flex: 1 1 260px; max-width: 460px; }
+#desk { display: grid; gap: 8px; padding: 12px; margin-inline: -12px; background: rgb(7 10 18 / .72); }
+#monitor { width: 100%; height: clamp(130px, 26vh, 260px); cursor: crosshair; }
+#play { font: 400 26px/1 Didot, "Bodoni 72", "Times New Roman", serif; min-width: 5.5ch; }
+#how, #where { font-variant-numeric: tabular-nums; color: var(--soft); font-size: 15px; }
+.fader { display: flex; align-items: center; gap: 10px; flex: 1 1 260px; max-width: 420px; }
 #trace { font: 13px ui-monospace, Menlo, Consolas, monospace; color: var(--soft); white-space: pre; overflow: hidden; }
 input[type=range] { accent-color: var(--gold); width: 100%; height: 28px; }
 input[type=radio], input[type=checkbox] { accent-color: var(--gold); width: 18px; height: 18px; margin: 0; }
@@ -51,6 +56,12 @@ dl { display: grid; grid-template-columns: 1fr auto; gap: 3px 12px; margin: 0; f
 dt { color: var(--soft); } dd { margin: 0; text-align: end; }
 #scope { width: 100%; height: 52px; }
 #seed { width: 7em; min-height: 40px; background: none; border: 1px solid var(--line); padding: 4px 8px; }
+select { min-height: 44px; padding: 6px 10px; background: rgb(7 10 18 / .55); border: 1px solid var(--line); border-radius: 2px; }
+option { background: var(--night); }
+#bar, #name { transition: opacity .6s; }
+.idle { cursor: none; }
+.idle #bar { opacity: 0; pointer-events: none; }
+.idle #bar > * { pointer-events: none; }
 #trouble { position: fixed; inset: 12px 12px auto; max-width: 620px; margin: auto; padding: 12px 16px; background: #3a1218; border: 1px solid #a5404e; }
 @media (max-width: 700px) {
   #lab { inset: auto 0 0; width: 100%; max-height: 58vh; border: 0; border-top: 1px solid var(--line); }
@@ -67,13 +78,30 @@ dt { color: var(--soft); } dd { margin: 0; text-align: end; }
   <div>
     <button class="first" type="button" data-go="circle">Begin: The unclosed circle</button>
     <button type="button" data-go="game">Play: The machine that dreamed it was wood</button>
+    <button type="button" data-file>Your own music</button>
     <button type="button" data-go="lab">Laboratory</button>
   </div>
 </section>
+<input type="file" id="file" accept="audio/*" hidden>
 
 <section id="bar" hidden>
   <div id="name" aria-live="polite"></div>
   <div id="acts" hidden></div>
+  <div id="desk" hidden>
+    <canvas id="monitor" aria-label="Spectrum of the recording with the line that is followed, and the strokes of the bow"></canvas>
+    <div class="row"><strong id="play"></strong><span id="how"></span><span id="where" class="push"></span></div>
+    <input id="strip" type="range" min="0" max="1" step="0.1" value="0" aria-label="Place in the recording">
+    <div id="decks" class="row">
+      <label class="fader">Recording <input id="fade" type="range" min="0" max="100" value="50" aria-label="From the recording to Strada"> Strada</label>
+      <label class="row"><input id="split" type="checkbox"> Recording left, Strada right</label>
+      <span class="row">Strada uses
+        <label class="row"><input type="radio" name="deck" value="bow" checked> Bow</label>
+        <label class="row"><input type="radio" name="deck" value="wood"> Wood</label>
+        <label class="row"><input type="radio" name="deck" value="chip"> Chip</label>
+      </span>
+      <button type="button" id="tab" class="push">Listen to a tab</button>
+    </div>
+  </div>
   <div id="gameBar" hidden>
     <label>Machine <input id="machine" type="range" min="0" max="100" value="0" aria-label="From the machine to the wood"> Wood</label>
     <span id="state"></span>
@@ -87,7 +115,11 @@ dt { color: var(--soft); } dd { margin: 0; text-align: end; }
     <button type="button" data-go="game">The game</button>
     <button type="button" data-go="comma">The comma</button>
     <button type="button" data-go="lab">Long notes</button>
-    <button type="button" id="labButton" class="push">Controls</button>
+    <button type="button" id="mine" data-file>Your own music</button>
+    <span class="row push"><label class="row">Water <select id="water"></select></label>
+    <label class="row"><input type="checkbox" id="auto"> Change by itself</label>
+    <button type="button" id="full">Full screen</button>
+    <button type="button" id="labButton">Controls</button></span>
   </nav>
 </section>
 
@@ -131,6 +163,12 @@ dt { color: var(--soft); } dd { margin: 0; text-align: end; }
       <label class="dial">From bridge <input type="range" id="contact" min="-6" max="5" step="0.5" value="0"><output id="contactOut" data-unit=" %">0 %</output></label>
       <label class="dial">Rosin <input type="range" id="rosin" min="0" max="3" step="0.1" value="1"><output id="rosinOut" data-unit=" ×">1 ×</output></label>
       <div class="pick"><label><input type="checkbox" id="sway" checked> Human unsteadiness</label></div>
+      <p>The player hears</p>
+      <div class="pick">
+        <label><input type="radio" name="ear" value="1" checked> Itself</label>
+        <label><input type="radio" name="ear" value="0"> Nothing</label>
+        <label><input type="radio" name="ear" value="2"> Somebody else</label>
+      </div>
       <dl>
         <dt>Pitch of the string</dt><dd id="pitch">–</dd>
         <dt>Bow</dt><dd id="bowNow">–</dd>

@@ -13,12 +13,15 @@ pub mod aperture;
 pub mod bow;
 pub mod circle;
 pub mod director;
+pub mod ear;
+pub mod lift;
 pub mod manner;
 pub mod motion;
 pub mod observe;
 pub mod room;
 pub mod sid;
 pub mod stage;
+pub mod stereo;
 pub mod tune;
 pub mod wood;
 

@@ -6,8 +6,10 @@
 use std::cell::RefCell;
 use strada::FRAME;
 use strada::director::{Director, Piece};
-use strada::sid::Write;
+use strada::lift::{Lifter, Track};
+use strada::sid::{Clock, Write};
 use strada::stage::LOOK;
+use strada::stereo::{self, Stereo};
 
 struct House {
     director: Director,
@@ -77,4 +79,108 @@ pub extern "C" fn act(ordinal: usize, a: f64, b: f64, c: f64) -> bool {
 #[unsafe(no_mangle)]
 pub extern "C" fn tell(cycle: f64, reg: u32, value: u32) {
     with(|h| h.director.write(Write { cycle: cycle as u64, reg: reg as u8, value: value as u8 }));
+}
+
+/// Ears on somebody else's music.
+struct Radio {
+    ears: Stereo,
+    pcm: [[f32; 2]; stereo::HOP],
+    look: [f32; stereo::LOOK],
+}
+
+thread_local! {
+    static RADIO: RefCell<Option<Box<Radio>>> = const { RefCell::new(None) };
+}
+
+/// Fresh ears. Returns where 10 ms of interleaved stereo have to be written.
+#[unsafe(no_mangle)]
+pub extern "C" fn tune_in() -> usize {
+    let radio = Radio { ears: Stereo::default(), pcm: [[0.0; 2]; stereo::HOP], look: [0.0; stereo::LOOK] };
+    RADIO.with_borrow_mut(|r| r.insert(Box::new(radio)).pcm.as_ptr() as usize)
+}
+
+/// Hear what was written there. Returns the address of 75 floats, see `strada::stereo`.
+#[unsafe(no_mangle)]
+pub extern "C" fn overhear() -> usize {
+    RADIO.with_borrow_mut(|r| {
+        r.as_deref_mut().map_or(0, |r| {
+            r.ears.hear(&r.pcm, &mut r.look);
+            r.look.as_ptr() as usize
+        })
+    })
+}
+
+/// A recording on the desk and what was understood of it.
+#[derive(Default)]
+struct Desk {
+    pcm: Vec<f32>,
+    lifter: Lifter,
+    track: Track,
+    lanes: Vec<f32>,
+    writes: Vec<f64>,
+}
+
+thread_local! {
+    static DESK: RefCell<Desk> = RefCell::default();
+}
+
+/// Room for `n` samples of 48 kHz mono sound. Returns where to put them.
+#[unsafe(no_mangle)]
+pub extern "C" fn desk(n: usize) -> usize {
+    DESK.with_borrow_mut(|d| {
+        d.pcm = vec![0.0; n];
+        d.pcm.as_ptr() as usize
+    })
+}
+
+/// Listen to one more minute of it. Returns the share heard so far; at 1 the results
+/// below are ready.
+#[unsafe(no_mangle)]
+pub extern "C" fn lift() -> f64 {
+    DESK.with_borrow_mut(|d| {
+        if !d.pcm.is_empty() {
+            d.lifter = Lifter::new(&core::mem::take(&mut d.pcm));
+        }
+        d.lifter.more();
+        let done = d.lifter.done();
+        if done >= 1.0 {
+            d.track = core::mem::take(&mut d.lifter).finish();
+            d.lanes =
+                d.track.sung.iter().flat_map(|s| [s.hz, s.level, s.bright, f32::from(u8::from(s.stroke))]).collect();
+            let tune = d.track.tune(Clock::Pal, 0);
+            d.writes = tune.iter().flat_map(|w| [w.cycle as f64, f64::from(w.reg), f64::from(w.value)]).collect();
+        }
+        done
+    })
+}
+
+/// Looks, one per 10 ms.
+#[unsafe(no_mangle)]
+pub extern "C" fn looks() -> usize {
+    DESK.with_borrow(|d| d.track.sung.len())
+}
+
+/// Address of pitch, level, brightness and stroke of every look.
+#[unsafe(no_mangle)]
+pub extern "C" fn lanes() -> usize {
+    DESK.with_borrow(|d| d.lanes.as_ptr() as usize)
+}
+
+/// Address of the loudness picture, 120 bytes for every look.
+#[unsafe(no_mangle)]
+pub extern "C" fn picture() -> usize {
+    DESK.with_borrow(|d| d.track.picture.as_ptr() as usize)
+}
+
+/// The line as register writes: how many numbers there are, three for each write,
+/// its cycle, register and value.
+#[unsafe(no_mangle)]
+pub extern "C" fn registers() -> usize {
+    DESK.with_borrow(|d| d.writes.len())
+}
+
+/// Address of those numbers.
+#[unsafe(no_mangle)]
+pub extern "C" fn registers_at() -> usize {
+    DESK.with_borrow(|d| d.writes.as_ptr() as usize)
 }

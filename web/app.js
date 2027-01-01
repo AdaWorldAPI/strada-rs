@@ -1,6 +1,6 @@
 // Addresses of the actions, in the order of `strada::director::Action::ALL`.
 const DO = Object.fromEntries(
-  ["release", "levels", "body", "touch", "openings", "phase", "spread", "listener", "front", "hand", "handBack", "pluck", "knock", "turn", "sway", "room"].map((n, i) => [n, i]),
+  ["release", "levels", "body", "touch", "openings", "phase", "spread", "listener", "front", "hand", "handBack", "pluck", "knock", "turn", "sway", "room", "ear"].map((n, i) => [n, i]),
 );
 const PIECE = { circle: 0, closed: 1, long: 2, comma: 3, unison: 4, live: 5 };
 const ACTS = [0, 1100, 2200, 3200, 4550, 5500, 6250].map((f) => (f * 312 * 63) / 985.248);
@@ -34,17 +34,24 @@ try {
 
 // ---- pieces
 
-async function play(next, from = 0) {
-  await sound.open();
-  sound.pause((paused = false));
+function enter(next) {
   mode = next;
-  water?.reset();
   document.body.dataset.mode = mode;
   show("title", false);
   show("bar", true);
   show("gameBar", mode === "game");
   show("acts", mode === "circle");
   for (const b of document.querySelectorAll("nav [data-go]")) b.setAttribute("aria-pressed", b.dataset.go === mode);
+  show("desk", mode === "music");
+  $("mine").setAttribute("aria-pressed", mode === "music");
+  $("pause").textContent = "Pause";
+}
+async function play(next, from = 0) {
+  await sound.open();
+  sound.pause((paused = false));
+  if (mode === "music") desk.leave();
+  water?.reset();
+  enter(next);
   const piece = { circle: closed ? PIECE.closed : PIECE.circle, lab: PIECE.long, comma: closed ? PIECE.unison : PIECE.comma, game: PIECE.live }[mode];
   sound.start(piece, seed, from | 0);
   if (mode === "game") {
@@ -96,6 +103,83 @@ function fly() {
   $("again").textContent = r[2] === 3 ? "Orbit reached. Fly again" : "Hull lost. Fly again";
 }
 
+// ---- the desk
+
+let desk = null;
+const monitor = new Monitor($("monitor"));
+async function onDesk(what) {
+  try {
+    await sound.open();
+    await sound.pause((paused = false));
+    show("trouble", false);
+    desk ??= new Desk(sound);
+    await what(desk);
+    enter("music");
+    $("name").textContent = desk.name;
+    $("strip").hidden = !!desk.tab;
+    if (show0 === 0 && !chosen) turnTo(1);
+  } catch (e) {
+    if (e.name === "NotAllowedError") return; // changed their mind
+    $("trouble").textContent = e.name === "EncodingError" ? "This browser cannot read that recording." : e.message;
+    show("trouble", true);
+  }
+}
+const listen = (file) => onDesk((d) => d.load(file));
+const DESK_LOOK = new Float32Array(76);
+// the desk's levels in the places where a stage reports its own
+function deskLook() {
+  const l = DESK_LOOK,
+    [left, right, beat] = desk.look.subarray(72);
+  l.set([desk.hop / 100, 1, +$("openA").checked, +$("openB").checked, (number("phase") * Math.PI) / 180, number("spread") / 100, 0, 2, beat]);
+  l[21] = (left + right) * 0.5;
+  return l;
+}
+let told = 0;
+function readings(time) {
+  monitor.draw(desk);
+  if (time - told < 120) return;
+  told = time;
+  const clockOf = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+  if (desk.tape) {
+    $("strip").max = desk.tape.duration;
+    if (!$("strip").matches(":active")) $("strip").value = desk.place();
+    $("where").textContent = `${clockOf(desk.place())} of ${clockOf(desk.tape.duration)}`;
+  } else $("where").textContent = "";
+  const t = Math.round(desk.place() * 100),
+    hz = desk.lanes?.[4 * t];
+  if (!hz) return void ($("play").textContent = $("how").textContent = "");
+  const n = note(hz),
+    i = desk.strokes.findLastIndex((s) => s <= t);
+  $("play").textContent = `${n.name} ${n.cents < 0 ? "−" : "+"}${Math.abs(n.cents)}`;
+  const hers = desk.played.findLast((p) => p[0] <= t);
+  $("how").textContent = `${finger(n.midi)}, ${i % 2 ? "up" : "down"} bow` + (hers && hers[3] > 0.05 ? `. Strada: ${Math.abs(hers[2]).toFixed(2)} m/s, ${hers[3].toFixed(1)} N, ${(hers[4] * 100).toFixed(0)} % from the bridge` : "");
+}
+
+// ---- which water
+
+const VIEWS = ["Night lake", "Liquid gold", "Pool", "Trails", "Mirrors", "Oil film"];
+let show0 = 0,
+  show1 = 0,
+  turnover = 0,
+  turned = 0,
+  chosen = false;
+function turnTo(n) {
+  if (n === show1 && turnover > 0) return;
+  if (turnover > 0.5) show0 = show1;
+  if (n === show0) return void (turnover = 0);
+  show1 = n;
+  turnover = 1e-3;
+  turned = performance.now();
+  $("water").value = n;
+}
+function views(took, kick) {
+  if (turnover > 0) {
+    turnover += took / 1600;
+    if (turnover >= 1) [show0, turnover] = [show1, 0];
+  } else if ($("auto").checked && performance.now() - turned > 22000 && (kick > 0.6 || performance.now() - turned > 34000))
+    turnTo((show0 + 1) % VIEWS.length);
+}
+
 // ---- picture
 
 const MIRROR = { lamps: new Float32Array(28), tints: new Float32Array(21) };
@@ -137,12 +221,18 @@ function picture(time) {
   const box = canvas.getBoundingClientRect();
   water.size(box.width * dpr, box.height * dpr);
 
-  if (mode === "title") {
+  if (mode === "music") {
+    if (!paused) desk.flow();
+    look = deskLook();
+    if (!document.hidden) readings(time);
+  } else if (mode === "title") {
     now = rehearse(time);
     look = ghost.look;
-  } else ghost = null;
+  }
+  if (mode !== "title") ghost = null;
   water.seen = compose(look || new Float32Array(76), time, box.width / Math.max(1, box.height));
   water.draw(now, water.seen);
+  views(took, water.seen.kick);
 }
 
 // From one look at the stage to everything the water needs to know.
@@ -185,7 +275,12 @@ function compose(L, time, aspect) {
     aim,
     lens: 1.9,
     aspect,
-    area: game ? [0, 2, 6, 6] : [0, 2.2, 6.2, 6.2],
+    area: [0, 1.6, 6.4, 6.4],
+    music: mode === "music",
+    style: show0,
+    next: show1,
+    blend: turnover,
+    kick: clamp((beat / (calm + 1e-3) - 1.15) * 1.6, 0, 1),
     sources: [cx - gap / 2, cz, 0, L[2] || 0, cx + gap / 2, cz, 0, L[3] || 0, -3.1, -1.6, 1, side, 3.1, -1.6, 2, side],
     turns: [0, L[4] || 0, 0, 0],
     gap: [cx, cz, gap, game ? 0.42 : size],
@@ -211,7 +306,13 @@ function compose(L, time, aspect) {
   return scene;
 }
 
-sound.onlook = (at, look) => water?.remember(at, look);
+sound.onlook = (at, look, left, right) => {
+  if (mode === "music" && desk) {
+    sound.onfirst?.(at, look);
+    sound.onfirst = null;
+    desk.receive(at, look, left, right);
+  } else water?.remember(at, look);
+};
 
 // ---- numbers
 
@@ -219,7 +320,7 @@ let hudAt = 0;
 const scope = $("scope").getContext("2d");
 function hud(L) {
   const t = performance.now();
-  if (!L || t - hudAt < 100) return;
+  if (!L || t - hudAt < 100 || mode === "music") return;
   hudAt = t;
   const ms = L[0] * 1000;
   if (mode === "circle") {
@@ -277,6 +378,7 @@ const SEND = {
   scramble: () => SEND.phase(),
   spread: () => sound.act(DO.spread, number("spread") / 9, 0, 0),
   front: () => sound.act(DO.front, number("front") / 100, 0, 0),
+  ear: () => sound.act(DO.ear, +value("ear"), 0, 0),
   sway: () => sound.act(DO.sway, +$("sway").checked, 0, 0),
   room: () => sound.act(DO.room, number("room") / 100, 0, 0),
 };
@@ -284,7 +386,7 @@ const value = (name) => document.querySelector(`input[name=${name}]:checked`)?.v
 const touched = new Set();
 // a new start has to hear about every control that was moved
 function controls() {
-  if (mode === "game") return;
+  if (mode === "game" || mode === "music") return;
   for (const k of new Set([...touched].map((k) => (k === "rosin" ? "body" : k)))) SEND[k]?.(value(k));
   if (listener) sound.act(DO.listener, ...listener, 0);
 }
@@ -380,6 +482,52 @@ $("wav").onclick = async () => {
   b.textContent = "Save take as WAV";
 };
 
+$("water").innerHTML = VIEWS.map((v, i) => `<option value="${i}">${v}</option>`).join("");
+$("water").onchange = () => {
+  chosen = true;
+  $("auto").checked = false;
+  turnTo(number("water"));
+};
+$("auto").onchange = () => (turned = performance.now() - 20000);
+for (const b of document.querySelectorAll("[data-file]")) b.onclick = () => $("file").click();
+$("file").onchange = () => {
+  if ($("file").files[0]) listen($("file").files[0]);
+  $("file").value = "";
+};
+$("tab").onclick = () => onDesk((d) => d.listenIn());
+$("tab").hidden = !navigator.mediaDevices?.getDisplayMedia;
+$("fade").oninput = () => {
+  desk.fade = number("fade") / 100;
+  desk.mix();
+};
+$("split").onchange = () => {
+  desk.split = $("split").checked;
+  desk.mix();
+};
+$("decks").addEventListener("change", (e) => e.target.name === "deck" && desk.perform());
+$("strip").onchange = () => desk.cue(number("strip"));
+$("monitor").onclick = (e) => {
+  const b = $("monitor").getBoundingClientRect();
+  if (desk?.tape) desk.cue(desk.place() + ((e.clientX - b.left) / b.width - 0.5) * 6);
+};
+ondragover = (e) => e.preventDefault();
+ondrop = (e) => {
+  e.preventDefault();
+  if (e.dataTransfer.files[0]) listen(e.dataTransfer.files[0]);
+};
+const wide = () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.())?.catch(() => {});
+$("full").onclick = wide;
+// after a while only the water is left
+let idle = 0;
+const awake = () => {
+  document.body.classList.remove("idle");
+  clearTimeout(idle);
+  idle = setTimeout(() => {
+    if (!paused && mode !== "title" && mode !== "game" && (mode !== "music" || document.fullscreenElement) && $("lab").hidden && !document.activeElement?.matches("select, input")) document.body.classList.add("idle");
+  }, 4000);
+};
+for (const e of ["pointermove", "pointerdown", "keydown"]) addEventListener(e, awake);
+
 // ---- hand
 
 let held = null,
@@ -389,7 +537,7 @@ const at = (e) => {
   return [((e.clientX - b.left) / b.width) * 2 - 1, 1 - ((e.clientY - b.top) / b.height) * 2, b.width];
 };
 canvas.onpointerdown = (e) => {
-  if (mode === "title") return;
+  if (mode === "title" || mode === "music" || (mode !== "game" && show0)) return;
   canvas.setPointerCapture(e.pointerId);
   held = { x: e.clientX, t: e.timeStamp, v: 0 };
   move(e);
@@ -437,8 +585,14 @@ setInterval(() => {
 }, 30);
 
 onkeydown = (e) => {
-  if (e.target.closest("input[type=number], input[type=range], input[type=radio]") || mode === "title") return;
+  if (e.target.closest("input[type=number], input[type=range], input[type=radio], select") || mode === "title") return;
   if (e.code === "KeyP" && !e.repeat) return pause(!paused);
+  if (mode !== "game" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    if (e.code === "KeyF") return wide();
+    if (e.code === "KeyN") return ((chosen = true), turnTo((show0 + 1) % VIEWS.length));
+    const n = +e.key - 1;
+    if (n >= 0 && n < VIEWS.length) return ((chosen = true), turnTo(n));
+  }
   if (mode !== "game" || !KEY[e.code] || e.target.closest("button")) return;
   e.preventDefault();
   if (world.r[2] !== 1 && e.code === "Space" && !e.repeat) return play("game");

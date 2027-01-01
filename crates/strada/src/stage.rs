@@ -6,6 +6,7 @@
 
 use crate::aperture::{Air, SPACING, Scene, Slits, Sympathy};
 use crate::bow::{AHEAD, Bowing, Touch, flowing_force, string_weight};
+use crate::ear::{Ear, Heard, Listens};
 use crate::motion::{Limb, Rng};
 use crate::observe::{Follower, PARTIALS};
 use crate::room::Room;
@@ -160,6 +161,7 @@ struct Player {
     past: [f64; 11],
     frame: BowFrame,
     seen: Follower,
+    ear: Ear,
     loud: f64,
 }
 
@@ -204,6 +206,8 @@ pub struct Stage {
     /// Lets the phase between the openings wander, which destroys the fringes and
     /// leaves the loudness.
     pub scrambled: bool,
+    /// Which ear steadies the hands.
+    pub listens: Listens,
     /// Final gain.
     pub gain: f64,
 }
@@ -226,6 +230,7 @@ impl Stage {
             past: [0.0; 11],
             frame: BowFrame::rest(220.0),
             seen: Follower::default(),
+            ear: Ear::default(),
             loud: 0.0,
         };
         Stage {
@@ -251,6 +256,7 @@ impl Stage {
             target: Mix::CHIP,
             touch: Touch::default(),
             scrambled: false,
+            listens: Listens::default(),
             gain: 0.5,
         }
     }
@@ -278,8 +284,8 @@ impl Stage {
     /// one that would have been heard.
     pub fn jump(&mut self, ms: u64) {
         let (writes, clock, seed) = (core::mem::take(&mut self.writes), self.clock, self.seed);
-        let (body, rosin, gain, touch) = (self.body, self.rosin, self.gain, self.touch);
-        *self = Stage { writes, gain, touch, ..Stage::new(clock, seed) };
+        let (body, rosin, gain, touch, listens) = (self.body, self.rosin, self.gain, self.touch, self.listens);
+        *self = Stage { writes, gain, touch, listens, ..Stage::new(clock, seed) };
         self.rebuild(body, rosin);
         self.ms = ms;
         let cycle = (ms as f64 * clock.hz() / 1000.0) as u64;
@@ -396,9 +402,15 @@ impl Stage {
             self.taken[1] += 1;
         }
         let mut dry = [[[0.0f32; 2]; FRAME]; 3];
+        let told: [Heard; 3] = core::array::from_fn(|v| self.players[v].ear.heard());
         for (v, p) in self.players.iter_mut().enumerate() {
+            let heard = match self.listens {
+                Listens::Deaf => None,
+                Listens::Itself => Some(told[v]),
+                Listens::Another => Some(told[(v + 1) % 3]),
+            };
             let slips = p.violin.slips();
-            p.frame = p.hand.step(&self.ahead, slips, &self.touch);
+            p.frame = p.hand.step(&self.ahead, slips, &self.touch, heard);
             if let (0, Some((h, limbs))) = (v, &mut self.own) {
                 limbs[0].go(h.hz.max(60.0).log2(), 0.003);
                 limbs[1].go(h.speed, 0.025);
@@ -417,6 +429,11 @@ impl Stage {
             }
             if mix.bow[v] > 0.0 {
                 p.violin.render(p.frame, &mut dry[v]);
+                // the instrument lies under the chin: the player hears the own string
+                let meant = p.hand.meant();
+                for s in &dry[v] {
+                    p.ear.hear(0.5 * f64::from(s[0] + s[1]), meant);
+                }
             }
         }
 

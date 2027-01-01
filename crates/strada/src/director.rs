@@ -6,6 +6,7 @@
 //! `ActionInvoke` (behaviour by address, never a handler), kept free of its crates.
 
 use crate::circle::Fifths;
+use crate::ear::Listens;
 use crate::sid::{Clock, Write};
 use crate::stage::{Body, Hand, Mix, Stage, circle_mix};
 use crate::tune::{Tune, long_notes, two_tones, unclosed_circle};
@@ -79,11 +80,13 @@ pub enum Action {
     Sway,
     /// Room.
     Room,
+    /// Which ear steadies the hands: 0 none, 1 the own, 2 another player's.
+    Ear,
 }
 
 impl Action {
     /// Actions in the order of their addresses.
-    pub const ALL: [Action; 16] = [
+    pub const ALL: [Action; 17] = [
         Action::Release,
         Action::Levels,
         Action::Body,
@@ -100,6 +103,7 @@ impl Action {
         Action::Turn,
         Action::Sway,
         Action::Room,
+        Action::Ear,
     ];
 }
 
@@ -155,6 +159,7 @@ impl Director {
                 self.held = Held::default();
                 self.stage.touch = Default::default();
                 self.stage.scrambled = false;
+                self.stage.listens = Listens::default();
                 self.stage.take_bow(None);
             }
             Action::Levels => self.held.levels = Some([unit(a), unit(b), unit(c)]),
@@ -187,6 +192,9 @@ impl Director {
             Action::Turn => self.stage.turn(0),
             Action::Sway => self.stage.touch.sway = a.clamp(0.0, 3.0),
             Action::Room => self.held.room = Some(unit(a)),
+            Action::Ear => {
+                self.stage.listens = [Listens::Deaf, Listens::Itself, Listens::Another][(a.max(0.0) as usize).min(2)]
+            }
         }
         true
     }

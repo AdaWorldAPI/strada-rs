@@ -19,6 +19,7 @@
 //! flow) and the shape of a détaché stroke follow ndarray's `Player`, whose own
 //! version works on finished phrases only.
 
+use crate::ear::Heard;
 use crate::motion::{Drift, Limb, Rng};
 use crate::sid::{Clock, Envelope, Registers};
 use ndarray::hpc::audio::bowed::BowFrame;
@@ -31,6 +32,8 @@ pub const AHEAD: u64 = 30;
 /// string a few periods to settle.
 const HAIR: f64 = 1.1;
 
+/// Cents per second that the finger moves for every cent it is off.
+const FINGER: f64 = 3.0;
 /// What a listener may change while the performance stays the same.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Touch {
@@ -42,11 +45,14 @@ pub struct Touch {
     pub contact: f64,
     /// Unsteadiness of hand and arm: 1 is a person, 0 a machine.
     pub sway: f64,
+    /// Drive of the arm: how far strokes open after the attack and how wide the range
+    /// between soft and loud is. 1 is the hand as written, 0 an even one.
+    pub verve: f64,
 }
 
 impl Default for Touch {
     fn default() -> Self {
-        Touch { force: 1.0, speed: 1.0, contact: 0.0, sway: 1.0 }
+        Touch { force: 1.0, speed: 1.0, contact: 0.0, sway: 1.0, verve: 1.0 }
     }
 }
 
@@ -79,6 +85,8 @@ pub struct Bowing {
     used: f64,
     word: u16,
     finger: Limb,
+    /// Where the finger is meant to be, log2 Hz.
+    aim: f64,
     speed: Limb,
     force: Limb,
     level: Limb,
@@ -89,6 +97,9 @@ pub struct Bowing {
     string: f64,
     drift: [Drift; 3],
     rng: Rng,
+    /// What the ear has asked of the finger, in cents, and how far it has followed.
+    wish: f64,
+    trim: Limb,
 }
 
 /// Wave impedance of the string a pitch is played on, as in ndarray's player.
@@ -120,6 +131,7 @@ impl Bowing {
             used: 0.0,
             word: 0,
             finger: Limb::new(220f64.log2()),
+            aim: 220f64.log2(),
             speed: Limb::new(0.0),
             force: Limb::new(0.0),
             level: Limb::new(0.0),
@@ -130,6 +142,8 @@ impl Bowing {
             string: 0.37,
             drift: [Drift::new(0.5, 0.05), Drift::new(0.06, 0.03), Drift::new(0.5, 1.6 / 1200.0)],
             rng: Rng::new(seed),
+            trim: Limb::new(0.0),
+            wish: 0.0,
         }
     }
 
@@ -165,6 +179,28 @@ impl Bowing {
         }
     }
 
+    /// The pitch the finger is aiming for, without its unsteadiness and without
+    /// corrections: the copy of the command that the ear compares with.
+    pub fn meant(&self) -> f64 {
+        2f64.powf(self.aim)
+    }
+
+    /// Move the finger by what was heard. Called once a millisecond. An arm that
+    /// answered loudness in the same way was tried and steadied nothing.
+    fn obey(&mut self, heard: Option<Heard>) {
+        match heard {
+            Some(h) if self.gate && h.sure => {
+                self.wish = (self.wish - FINGER * 1e-3 * h.cents).clamp(-60.0, 60.0);
+                self.trim.go(self.wish, 0.050);
+            }
+            Some(_) => {}
+            None => {
+                self.wish = 0.0;
+                self.trim.go(0.0, 0.050);
+            }
+        }
+    }
+
     /// Turn the bow now, if it is drawing.
     pub fn turn(&mut self) {
         if self.gate && self.ms > self.stroke + 60 {
@@ -174,7 +210,7 @@ impl Bowing {
 
     /// Hear the registers of `AHEAD` milliseconds from now and move for one
     /// millisecond. `slips` is how often the string has slipped so far.
-    pub fn step(&mut self, regs: &Registers, slips: u64, touch: &Touch) -> BowFrame {
+    pub fn step(&mut self, regs: &Registers, slips: u64, touch: &Touch, heard: Option<Heard>) -> BowFrame {
         let v = self.voice;
         let control = regs.control(v);
         // a voice that is told to be silent in other ways is silent here too
@@ -212,7 +248,8 @@ impl Bowing {
         self.level.go(wish, if self.ms < self.stroke { 0.008 } else { 0.035 });
         let level = self.level.step().max(0.0);
         // about 20 dB from a whisper to full force, and a real end at the bottom
-        let pace = 0.9016 * 0.5 * (2.3 * (level - 0.5)).exp() * 1.2 * (level / 0.06).min(1.0) * touch.speed;
+        let pace =
+            0.9016 * 0.5 * (2.3 * touch.verve * (level - 0.5)).exp() * 1.2 * (level / 0.06).min(1.0) * touch.speed;
         let pace = if noise { pace * 1.5 } else { pace };
 
         let ms = self.ms;
@@ -228,8 +265,13 @@ impl Bowing {
         });
         let hz_log = self.finger.step();
         let d = [0, 1, 2].map(|i| touch.sway * self.drift[i].step(&mut self.rng));
-        let hz = 2f64.powf(hz_log + d[2]);
-        let drawn = self.speed.step() * pace * (1.0 + d[0] + d[1]);
+        self.aim = hz_log;
+        self.obey(heard);
+        let hz = 2f64.powf(hz_log + d[2] + self.trim.step() / 1200.0);
+        // an even arm keeps its speed where a driven one opens up
+        let swing = self.speed.step();
+        let swing = swing.signum() * (swing.abs().min(1.0) + touch.verve * (swing.abs() - 1.0).max(0.0));
+        let drawn = swing * pace * (1.0 + d[0] + d[1]);
         let weight = self.force.step().max(0.0);
 
         self.used += drawn.abs() * 1e-3;
@@ -280,7 +322,7 @@ mod tests {
             for w in writes.iter().filter(|w| w.0 == t) {
                 regs.store(w.1, w.2);
             }
-            let f = hand.step(&regs, violin.slips(), &Touch::default());
+            let f = hand.step(&regs, violin.slips(), &Touch::default(), None);
             violin.render(f, &mut out);
             frames.push(f);
             sound.extend(out.iter().map(|s| f64::from(s[0] + s[1]) * 0.5));

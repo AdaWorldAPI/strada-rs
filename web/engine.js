@@ -37,12 +37,14 @@ function workletMain() {
         this.have = 0;
         this.on = false;
         this.count = 0;
+        this.block = null;
         this.port.onmessage = ({ data }) => {
           if (data.stop) this.on = false;
           else {
             if (data.start) {
               this.on = true;
               this.have = this.count = 0;
+              this.id = data.id;
             }
             const at = this.e.now();
             const ok = this.e.obey(data);
@@ -51,14 +53,21 @@ function workletMain() {
           }
         };
       }
+      // one millisecond, and a look with its 10 ms of sound for whoever wants to see
+      turn(at) {
+        this.e.render(this.left, this.right, 0);
+        const n = this.count++ % 10;
+        if (!n) this.block = { id: this.id, at, look: this.e.look(), left: new Float32Array(480), right: new Float32Array(480) };
+        this.block.left.set(this.left, 48 * n);
+        this.block.right.set(this.right, 48 * n);
+        if (n === 9) this.port.postMessage(this.block);
+      }
       process(_, [[l, r]]) {
         if (!this.on) return true;
         for (let i = 0; i < l.length; i++) {
           if (!this.have) {
-            this.e.render(this.left, this.right, 0);
+            this.turn(currentTime + i / sampleRate);
             this.have = 48;
-            if (this.count++ % 10 === 0)
-              this.port.postMessage({ at: currentTime + i / sampleRate, look: this.e.look() });
           }
           const k = 48 - this.have--;
           l[i] = this.left[k];
@@ -68,6 +77,19 @@ function workletMain() {
       }
     },
   );
+}
+
+// Listen to a whole recording, away from the page.
+function lifterMain() {
+  onmessage = ({ data: { binary, pcm } }) => {
+    const w = new WebAssembly.Instance(new WebAssembly.Module(binary)).exports;
+    const to = w.desk(pcm.length);
+    new Float32Array(w.memory.buffer, to, pcm.length).set(pcm);
+    for (let done = 0; done < 1; postMessage({ done })) done = w.lift();
+    const n = w.looks(),
+      of = (Kind, at, length) => new Kind(w.memory.buffer, at, length).slice();
+    postMessage({ n, lanes: of(Float32Array, w.lanes(), 4 * n), picture: of(Uint8Array, w.picture(), 120 * n), writes: of(Float64Array, w.registers_at(), w.registers()) });
+  };
 }
 
 function workerMain() {
@@ -133,7 +155,8 @@ class Sound {
     if (this.ctx) return this.ctx.resume();
     this.ctx = new AudioContext({ sampleRate: 48000, latencyHint: "interactive" });
     this.out = this.ctx.createGain();
-    this.out.connect(this.ctx.destination);
+    this.pan = this.ctx.createStereoPanner();
+    this.out.connect(this.pan).connect(this.ctx.destination);
     this.ctx.resume();
     try {
       if (this.forceWorker) throw Error("asked for the worker");
@@ -169,7 +192,8 @@ class Sound {
     (this.node ? this.node.port : this.worker)?.postMessage(m);
   }
   hear(d) {
-    if (d.look) this.see(d.at, d.look);
+    // a report from the run before may still be on its way
+    if (d.look) d.id === this.id && this.see(d.at, d.look, d.left, d.right);
     else if (d.acted) this.deeds.push(d.acted);
     else if (d.length !== undefined) {
       if (d.id === this.id) this.length = d.length;
@@ -189,17 +213,17 @@ class Sound {
       s.start(this.next);
       (this.sources ??= new Set()).add(s);
       s.onended = () => this.sources.delete(s);
-      d.looks.forEach((l, i) => this.see(this.next + i * 0.01, l));
+      d.looks.forEach((l, i) => this.see(this.next + i * 0.01, l, d.left.subarray(480 * i, 480 * i + 480), d.right.subarray(480 * i, 480 * i + 480)));
       this.next += b.duration;
       this.asked--;
       this.pump();
     }
   }
-  see(at, look) {
+  see(at, look, left, right) {
     const l = this.looks;
     l.push({ at, look });
     if (l.length > 1200) l.splice(0, 200);
-    this.onlook(at, look);
+    this.onlook(at, look, left, right);
   }
   pump() {
     if (this.worker && this.playing)

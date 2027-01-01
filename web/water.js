@@ -12,7 +12,8 @@
 const SLOW = 1.15,
   COLUMNS = 1024,
   VOICES = 3,
-  ROWS = 4 * VOICES;
+  WAVES = 12,
+  ROWS = 16;
 
 const quad = `#version 300 es
 in vec2 p; out vec2 q; void main(){ q = p; gl_Position = vec4(p, 0., 1.); }`;
@@ -55,6 +56,39 @@ void main(){
     }
   }
   for (int k = 0; k < 6; k++) { float i = dot(pair[k], pair[k]); bright += i; if (k < 2) low += i; }
+  o = vec4(h, bright, low, 1.);
+}`;
+
+// Any music: twelve waves, each with its own length, left channel from the left
+// opening and right channel from the right one. Rows 0 to 11 hold both channels of a
+// wave against their common phase, rows 12 to 14 that phase, slowed like everything.
+const stereoShader = `#version 300 es
+precision highp float; precision highp sampler2D;
+in vec2 q; out vec4 o;
+uniform sampler2D past; uniform float head, seconds;
+uniform vec4 src[4]; uniform float turn[4]; uniform vec4 area;
+void main(){
+  vec2 p = area.xy + q * area.zw;
+  vec2 pair[${WAVES}]; for (int k = 0; k < ${WAVES}; k++) pair[k] = vec2(0.);
+  for (int s = 0; s < 2; s++) {
+    float r = length(p - src[s].xy), back = r / ${SLOW.toFixed(3)};
+    if (back > seconds || src[s].w <= 0.) continue;
+    float t = head - back * 100., i = floor(t), u = t - i;
+    int c = int(mod(i, ${COLUMNS}.)), d = (c + 1) % ${COLUMNS};
+    float a = src[s].w / sqrt(r + .12) * smoothstep(seconds, seconds * .7, back);
+    for (int k = 0; k < ${WAVES}; k++) {
+      vec4 two = mix(texelFetch(past, ivec2(c, k), 0), texelFetch(past, ivec2(d, k), 0), u);
+      float ph = mix(texelFetch(past, ivec2(c, 12 + k / 4), 0)[k % 4], texelFetch(past, ivec2(d, 12 + k / 4), 0)[k % 4], u) + turn[s];
+      vec2 z = s == 0 ? two.xy : two.zw, e = vec2(cos(ph), sin(ph));
+      pair[k] += a * vec2(z.x * e.x - z.y * e.y, z.x * e.y + z.y * e.x);
+    }
+  }
+  float h = 0., bright = 0., low = 0.;
+  for (int k = 0; k < ${WAVES}; k++) {
+    // long waves carry the water, short ones only ruffle it
+    h += pair[k].x * .66 * exp(-.37 * float(k));
+    float i = dot(pair[k], pair[k]) * .30 * exp(-.16 * float(k)); bright += i; if (k < 5) low += i;
+  }
   o = vec4(h, bright, low, 1.);
 }`;
 
@@ -206,11 +240,112 @@ void main(){
   o = vec4(c + (hash(q * 517. + fract(time)) - .5) / 200., 1.);
 }`;
 
+// Seen from above. Every view reads the same field; none knows anything of the music.
+const aboveHead = `#version 300 es
+precision highp float; precision highp sampler2D;
+in vec2 q; out vec4 o;
+uniform sampler2D field, trail; uniform vec4 area; uniform vec2 px;
+uniform float aspect, time, kick; uniform vec4 gap; uniform vec2 open;
+const vec3 GOLD = vec3(1., .60, .20), CYAN = vec3(.35, .80, .95);
+const float TALL = 2.5; // metres from the middle to the upper edge
+vec3 at(vec2 p){ return texture(field, (p - area.xy) / area.zw * .5 + .5).xyz; }
+vec2 slope(vec2 p, float e){ vec2 d = vec2(e, 0.); return vec2(at(p + d.xy).x - at(p - d.xy).x, at(p + d.yx).x - at(p - d.yx).x) / (2. * e); }
+vec3 lights(vec2 p){
+  vec3 c = vec3(0.);
+  for (int i = 0; i < 2; i++) {
+    float d = length(p - vec2(gap.x + (i == 0 ? -.5 : .5) * gap.z, gap.y));
+    c += open[i] * (GOLD * (.006 / (d * d + .004) + .03 / (d + .2)) + vec3(1., .9, .7) * exp(-d * 34.));
+  }
+  return c;
+}
+vec3 pal(float t){ return .5 + .5 * cos(6.2832 * (t + vec3(0., .13, .30))); }
+`;
+const trailShader = aboveHead + `
+void main(){
+  vec2 p = q * vec2(aspect, 1.) * TALL;
+  vec3 w = at(p);
+  vec2 g = slope(p, px.x * 2.);
+  // what was there a moment ago, drawn outwards, turned a little and bent by the waves
+  float turn = .0035 * sin(time * .11) + .002 * kick;
+  vec2 from = mat2(cos(turn), sin(turn), -sin(turn), cos(turn)) * p * (1. - .0065 - .020 * kick);
+  from -= g * .0035;
+  vec3 c = texture(trail, from / vec2(aspect, 1.) / TALL * .5 + .5).rgb * .925;
+  c = mix(c, c.gbr, .012);
+  float crest = smoothstep(1.8, .0, abs(w.x) / (fwidth(w.x) + 1e-4));
+  float seen = w.y / (.5 + w.y);
+  c += pal(time * .021 + length(p) * .11 + .18 * w.z / (w.y + .01)) * crest * seen * .42;
+  c += lights(p) * .05;
+  o = vec4(min(c, 6.), 1.);
+}`;
+const aboveShader = aboveHead + `
+uniform int style;
+vec3 tone(vec3 c){ c = c * (2.51 * c + .03) / (c * (2.43 * c + .59) + .14); return pow(clamp(c, 0., 1.), vec3(1. / 2.2)); }
+void main(){
+  vec2 p = q * vec2(aspect, 1.) * TALL;
+  vec3 c;
+  if (style == 1) {
+    // liquid gold: a polished surface under a long lamp and a cold sky
+    vec3 w = at(p);
+    vec2 g = slope(p, px.x * 1.5) * .30;
+    vec3 n = normalize(vec3(-g.x, -g.y, 1.));
+    vec3 m = reflect(vec3(q * vec2(aspect, 1.) * .22, -1.), n);
+    float lamp = exp(-pow(abs(m.y - .42 + .15 * m.x), 1.3) * 7.);
+    float sky = smoothstep(-.9, .9, -m.y + .3 * m.x);
+    float seen = sqrt(w.y / (.35 + w.y));
+    c = vec3(.008, .011, .022) + seen * (GOLD * vec3(1., .82, .62) * (1.9 * lamp + .10) + CYAN * .28 * sky * sky);
+    c += vec3(1., .93, .78) * 2.6 * pow(lamp, 9.) * seen;
+    c += lights(p);
+  } else if (style == 2) {
+    // a pool lit from above: each colour is bent a little differently and gathers
+    // where the surface focuses it
+    vec3 w = at(p), sum = vec3(0.);
+    float e = px.x * 2.;
+    vec2 d = vec2(e, 0.);
+    float xx = at(p + d.xy).x + at(p - d.xy).x - 2. * w.x, yy = at(p + d.yx).x + at(p - d.yx).x - 2. * w.x;
+    float xy = .25 * (at(p + d.xx).x + at(p - d.xx).x - at(p + vec2(e, -e)).x - at(p + vec2(-e, e)).x);
+    vec3 deep = vec3(.0062, .0070, .0080) * .55;
+    vec3 J = (1. + deep * xx / (e * e)) * (1. + deep * yy / (e * e)) - deep * deep * xy * xy / (e * e * e * e);
+    vec3 net = 1. / (abs(J) + .13);
+    float vig = exp(-dot(p, p) * .045);
+    c = vec3(.004, .030, .052) * (.5 + vig) + vec3(.060, .150, .170) * (net - .55) * vig * 1.2;
+    c += GOLD * .09 * pow(max(net.g - 1.6, 0.), 1.4) * vig;
+    c += lights(p) * .8;
+  } else if (style == 5) {
+    // a film of oil: sound bends the water, and light interferes a second time in the
+    // film. Its thickness follows the height; red, green and blue fit in differently.
+    vec3 w = at(p);
+    vec2 g = slope(p, px.x * 1.5) * .22;
+    vec3 n = normalize(vec3(-g, 1.));
+    float seen = w.y / (.25 + w.y);
+    float thick = 300. + 34. * p.y + 30. * sin(p.x * .7 + time * .07) + 105. * w.x * (.35 + .65 * seen);
+    float inside = sqrt(1. - (1. - n.z * n.z) / (1.45 * 1.45));
+    vec3 turn = 12.566371 * 1.45 * max(thick, 0.) * inside / vec3(640., 540., 455.);
+    // thicker films lose their colours, as real ones do
+    vec3 film = .5 - .5 * cos(turn) * exp(-thick * .0007);
+    vec3 m = reflect(vec3(q * vec2(aspect, 1.) * .22, -1.), n);
+    float lamp = exp(-pow(abs(m.y - .36 + .2 * m.x), 1.4) * 5.);
+    c = film * film * (.16 + 1.25 * lamp) * (.30 + .70 * seen) + vec3(1.) * .7 * pow(lamp, 12.) * seen;
+    c += lights(p) * .6;
+  } else {
+    vec2 f = q * vec2(aspect, 1.);
+    if (style == 4) {
+      // six mirrors
+      float a = atan(f.y, f.x) + time * .03, r = length(f), part = 3.14159265 / 3.;
+      a = abs(mod(a, 2. * part) - part);
+      f = r * vec2(cos(a), sin(a));
+    }
+    c = texture(trail, f / vec2(aspect, 1.) * .5 + .5).rgb;
+    c = c * c * (.9 + .25 * c);
+  }
+  o = vec4(tone(c), 1.);
+}`;
+
 // From the old machine to the new world: fewer colours and larger dots, then less so.
 const finalShader = `#version 300 es
 precision highp float;
 in vec2 q; out vec4 o;
-uniform sampler2D scene, old; uniform vec2 size; uniform float world, machine;
+uniform sampler2D scene, other, old; uniform vec2 size; uniform float world, machine, blend;
+vec3 seen(vec2 uv){ return blend <= 0. ? texture(scene, uv).rgb : mix(texture(scene, uv).rgb, texture(other, uv).rgb, blend); }
 const vec3 VIC[16] = vec3[16](${[
   "000000", "ffffff", "68372b", "70a4b2", "6f3d86", "588d43", "352879", "b8c76f",
   "6f4f25", "433900", "9a6759", "444444", "6c6c6c", "9ad284", "6c5eb5", "959595",
@@ -221,13 +356,13 @@ float bayer(vec2 p){ ivec2 i = ivec2(p) & 3; int a = i.x ^ i.y; return float(((a
 void main(){
   vec2 uv = q * .5 + .5;
   vec3 c;
-  if (world > .995) c = texture(scene, uv).rgb;
+  if (world > .995) c = seen(uv);
   else {
     float rows = mix(200., size.y, pow(world, 3.));
     vec2 grid = vec2(rows * size.x / size.y * .5, rows);
     grid.x = mix(grid.x, size.x, pow(world, 3.));
     vec2 cell = floor(uv * grid);
-    c = texture(scene, (cell + .5) / grid).rgb;
+    c = seen((cell + .5) / grid);
     // the chip has few dark colours: keep the hue and let the dots make the shade
     float grey = dot(c, vec3(.3, .55, .15));
     vec3 lift = clamp(grey + (c - grey) * 2.3, 0., 1.) * 1.05 + bayer(cell) * .17;
@@ -275,7 +410,10 @@ class Water {
       return { p, u };
     };
     this.field = program(fieldShader);
+    this.stereo = program(stereoShader);
     this.scene = program(sceneShader);
+    this.trailing = program(trailShader);
+    this.above = program(aboveShader);
     this.last = program(finalShader);
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
@@ -298,12 +436,11 @@ class Water {
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
       return { t, f, w, h };
     };
-    this.cells = 640;
+    this.cells = 768;
     this.pool = this.target(this.cells, this.cells, gl.RGBA16F);
     this.old = texture(gl.NEAREST);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
     this.column = new Float32Array(4 * ROWS);
-    this.scale = 1;
     this.reset();
   }
   reset() {
@@ -311,13 +448,13 @@ class Water {
     this.first = null; // context time of column 0
     this.head = 0;
     this.expose = [0.03, 0.03, 0.03];
+    this.column.fill(0);
     gl.bindTexture(gl.TEXTURE_2D, this.past);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, COLUMNS, ROWS, gl.RGBA, gl.FLOAT, new Float32Array(COLUMNS * ROWS * 4));
   }
   // one look at the stage, every 10 ms
   remember(at, look) {
-    const gl = this.gl,
-      c = this.column;
+    const c = this.column;
     if (this.first === null) this.first = at;
     const i = Math.round((at - this.first) * 100);
     for (let v = 0; v < VOICES; v++) {
@@ -335,6 +472,20 @@ class Water {
       c[16 * v + 14] = look[o + 1];
       c[16 * v + 15] = 0;
     }
+    this.keep(i);
+  }
+  // one look at somebody's music, see strada::stereo
+  overhear(at, look) {
+    if (this.first === null) this.first = at;
+    const c = this.column;
+    // water has weight: a beat swells within 30 ms instead of tearing the surface
+    for (let k = 0; k < 4 * WAVES; k++) c[k] += 0.28 * (look[k] - c[k]);
+    for (let k = 0; k < WAVES; k++) c[4 * WAVES + k] = ((look[4 * WAVES + 2 * k] + look[4 * WAVES + 2 * k + 1]) * 2 * Math.PI * SLOW) / 343;
+    this.keep(Math.round((at - this.first) * 100));
+  }
+  keep(i) {
+    const gl = this.gl,
+      c = this.column;
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.past);
     // columns that were skipped hold the latest one too
@@ -359,6 +510,18 @@ class Water {
     this.canvas.width = w;
     this.canvas.height = h;
     this.view = this.target(w, h, gl.RGBA8);
+    for (const t of [this.view2, ...(this.trails || [])]) {
+      if (!t) continue;
+      gl.deleteTexture(t.t);
+      gl.deleteFramebuffer(t.f);
+    }
+    this.view2 = this.target(w, h, gl.RGBA8);
+    this.trails = [0, 1].map(() => this.target(w, h, gl.RGBA16F));
+    for (const t of this.trails) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, t.f);
+      gl.clearColor(0, 0, 0, 1);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+    }
   }
   // where a place on the canvas (-1..1) meets the water, or null above the horizon
   touch(x, y, s) {
@@ -386,7 +549,7 @@ class Water {
     };
     const head = this.first === null ? 0 : Math.min(this.head - 1, (now - this.first) * 100);
     const seconds = Math.min(head / 100, COLUMNS / 100 - 1.5);
-    let u = pass(this.field, this.pool.f, this.cells, this.cells);
+    let u = pass(s.music ? this.stereo : this.field, this.pool.f, this.cells, this.cells);
     gl.uniform1i(u.past, bind(0, this.past));
     gl.uniform1f(u.head, Math.max(0, head));
     gl.uniform1f(u.seconds, Math.max(0, seconds));
@@ -395,32 +558,64 @@ class Water {
     gl.uniform4fv(u.area, s.area);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
-    u = pass(this.scene, this.view.f, this.view.w, this.view.h);
-    gl.uniform1i(u.field, bind(0, this.pool.t));
-    gl.uniform4fv(u.area, s.area);
-    gl.uniform2f(u.px, (2 * s.area[2]) / this.cells, (2 * s.area[3]) / this.cells);
-    gl.uniform3fv(u.eye, s.eye);
-    gl.uniform3fv(u.aim, s.aim);
-    gl.uniform1f(u.lens, s.lens);
-    gl.uniform1f(u.aspect, s.aspect);
-    gl.uniform1f(u.time, now % 1000);
-    gl.uniform4fv(u.gap, s.gap);
-    gl.uniform2fv(u.open, s.open);
-    gl.uniform3fv(u.voices, s.voices);
-    gl.uniform4fv(u.string, s.string);
-    gl.uniform2fv(u.you, s.you);
-    gl.uniform1f(u.seen, s.seen);
-    gl.uniform1f(u.steps, s.steps);
-    gl.uniform1f(u.beat, s.beat);
-    gl.uniform1f(u.gold, s.gold);
-    gl.uniform1f(u.haze, s.haze);
-    gl.uniform4fv(u.lamp, s.lamps);
-    gl.uniform3fv(u.tint, s.tints);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    const shared = (u) => {
+      gl.uniform1i(u.field, bind(0, this.pool.t));
+      gl.uniform4fv(u.area, s.area);
+      gl.uniform2f(u.px, (2 * s.area[2]) / this.cells, (2 * s.area[3]) / this.cells);
+      gl.uniform1f(u.aspect, s.aspect);
+      gl.uniform1f(u.time, now % 1000);
+      gl.uniform1f(u.kick, s.kick);
+      gl.uniform4fv(u.gap, s.gap);
+      gl.uniform2fv(u.open, s.open);
+    };
+    const remembers = (n) => n === 3 || n === 4;
+    if (remembers(s.style) || (s.blend > 0 && remembers(s.next))) {
+      this.trails.reverse();
+      const u = pass(this.trailing, this.trails[0].f, this.view.w, this.view.h);
+      shared(u);
+      gl.uniform1i(u.trail, bind(1, this.trails[1].t));
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
+    const look = (style, to) => {
+      if (style) {
+        const u = pass(this.above, to.f, to.w, to.h);
+        shared(u);
+        gl.uniform1i(u.trail, bind(1, this.trails[0].t));
+        gl.uniform1i(u.style, style);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        return;
+      }
+      const u = pass(this.scene, to.f, to.w, to.h);
+      gl.uniform1i(u.field, bind(0, this.pool.t));
+      gl.uniform4fv(u.area, s.area);
+      gl.uniform2f(u.px, (2 * s.area[2]) / this.cells, (2 * s.area[3]) / this.cells);
+      gl.uniform3fv(u.eye, s.eye);
+      gl.uniform3fv(u.aim, s.aim);
+      gl.uniform1f(u.lens, s.lens);
+      gl.uniform1f(u.aspect, s.aspect);
+      gl.uniform1f(u.time, now % 1000);
+      gl.uniform4fv(u.gap, s.gap);
+      gl.uniform2fv(u.open, s.open);
+      gl.uniform3fv(u.voices, s.voices);
+      gl.uniform4fv(u.string, s.string);
+      gl.uniform2fv(u.you, s.you);
+      gl.uniform1f(u.seen, s.seen);
+      gl.uniform1f(u.steps, s.steps);
+      gl.uniform1f(u.beat, s.beat);
+      gl.uniform1f(u.gold, s.gold);
+      gl.uniform1f(u.haze, s.haze);
+      gl.uniform4fv(u.lamp, s.lamps);
+      gl.uniform3fv(u.tint, s.tints);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    };
+    look(s.style, this.view);
+    if (s.blend > 0) look(s.next, this.view2);
 
     u = pass(this.last, null, this.view.w, this.view.h);
     gl.uniform1i(u.scene, bind(0, this.view.t));
     gl.uniform1i(u.old, bind(1, this.old));
+    gl.uniform1i(u.other, bind(2, this.view2.t));
+    gl.uniform1f(u.blend, s.blend);
     gl.uniform2f(u.size, this.view.w, this.view.h);
     gl.uniform1f(u.world, s.world);
     gl.uniform1f(u.machine, s.machine);
