@@ -3,7 +3,7 @@
 //!
 //! The notes stand in one fixed page of memory: [`LINES`] lines of [`STEPS`] bytes, read
 //! in place while it plays. A byte is silence, "go on", or a key. Everything else a
-//! listener changes is a few numbers. After [`Band::new`] nothing is allocated.
+//! listener changes is a few numbers. While it plays nothing is allocated.
 //!
 //! Pipes, flute and piano are sums of partials ([`Tones`]), the strings are ndarray's
 //! bowed ones. Two things are left to the listener's ear. A fifth above the 16′ makes it
@@ -13,7 +13,7 @@
 
 use crate::bow::{Size, flowing_force};
 use crate::motion::Rng;
-use crate::score::{CONCERTS, Score};
+use crate::score::{CONCERTS, Score, Turn};
 use crate::stage::{LOOK, LOOK_PLAYER, rooted};
 use crate::{FRAME, RATE, SOUND};
 use core::f64::consts::TAU;
@@ -21,13 +21,18 @@ use ndarray::hpc::audio::bowed::{BowFrame, Violin, ViolinPreset};
 
 /// Lines of the sequencer: the first is the melody, the last the bass.
 pub const LINES: usize = 8;
-/// Steps of a line.
-pub const STEPS: usize = 1536;
+/// Steps of a line: nearly ten minutes of the finest notes here, 24 to a beat.
+pub const STEPS: usize = 13_824;
 /// A step that goes on with the note before it. Zero is silence, more are MIDI keys.
 pub const HOLD: u8 = 1;
 
 /// The notes: one page, never moved.
 pub type Page = [[u8; STEPS]; LINES];
+
+/// A page with nothing on it.
+pub fn empty() -> Box<Page> {
+    vec![[0; STEPS]; LINES].into_boxed_slice().try_into().expect("as many lines as asked for")
+}
 
 const BASS: usize = LINES - 1;
 const LANES: usize = 8;
@@ -111,36 +116,178 @@ fn rate(seconds: f64) -> f32 {
     (1.0 - (-1.0 / (seconds * RATE)).exp()) as f32
 }
 
-/// One rank of pipes: what a key sounds at, its level, how fast its partials fall, and
-/// the stop it belongs to.
+/// How a pipe is built, which makes its colour.
+#[derive(Clone, Copy)]
+enum Build {
+    /// A flue pipe whose partials fall with this power.
+    Flue(f64),
+    /// A narrow flue pipe, nearly a bowed string.
+    Narrow,
+    /// A brass tongue in a horn that is open up to about this frequency. It has all its
+    /// partials, and the lower it is the more of them lie where the ear is sharp: that is
+    /// the roar of a big organ.
+    Reed(f64),
+}
+
+/// One rank of pipes: what a key sounds at, its level, its build, the stop it belongs to,
+/// where it stands from -1 to 1, and how many cents it is off on purpose.
 struct Rank {
     ratio: f64,
     level: f64,
-    dull: f64,
-    stop: usize,
+    build: Build,
+    stop: u16,
+    at: f32,
+    off: f64,
+}
+
+impl Rank {
+    /// Eights of partials it is made of.
+    const fn eights(&self) -> usize {
+        match self.build {
+            Build::Flue(_) => 1,
+            Build::Narrow => 2,
+            Build::Reed(_) => 4,
+        }
+    }
+
+    /// Strength of partial `n` of a pipe at `hz`, before it is brought to its level.
+    fn partial(&self, n: f64, hz: f64) -> f64 {
+        if n * hz > 14_000.0 {
+            return 0.0;
+        }
+        match self.build {
+            Build::Flue(dull) => n.powf(-dull),
+            Build::Narrow => n.powf(-0.9) * if n < 2.0 { 0.7 } else { 1.0 },
+            // a short horn lets the lowest go by
+            Build::Reed(open) => n.powf(-0.25) * (n * hz / (n * hz + 130.0)) / (1.0 + (n * hz / open).powi(2)),
+        }
+    }
+}
+
+const fn flue(ratio: f64, level: f64, dull: f64, stop: u16, at: f32) -> Rank {
+    Rank { ratio, level, build: Build::Flue(dull), stop, at, off: 0.0 }
+}
+const fn reed(ratio: f64, level: f64, open: f64, stop: u16, at: f32) -> Rank {
+    Rank { ratio, level, build: Build::Reed(open), stop, at, off: 0.0 }
+}
+const fn off(mut r: Rank, cents: f64) -> Rank {
+    r.off = cents;
+    r
 }
 
 /// Number of stops.
-pub const STOPS: usize = 9;
+pub const STOPS: usize = 15;
 /// The fifth over the 16′ whose 32′ only the ear adds.
 pub const IMAGINED: u16 = 1;
-const FULL: u16 = (1 << STOPS) - 1;
-const RANKS: [Rank; 10] = [
-    Rank { ratio: 0.75, level: 0.60, dull: 2.2, stop: 0 },
-    Rank { ratio: 0.5, level: 0.75, dull: 1.9, stop: 1 },
-    Rank { ratio: 1.0, level: 1.00, dull: 1.5, stop: 2 },
-    Rank { ratio: 2.0, level: 0.62, dull: 1.5, stop: 3 },
-    Rank { ratio: 3.0, level: 0.36, dull: 1.8, stop: 4 },
-    Rank { ratio: 4.0, level: 0.38, dull: 1.6, stop: 5 },
-    Rank { ratio: 5.0, level: 0.20, dull: 2.0, stop: 6 },
-    Rank { ratio: 6.0, level: 0.22, dull: 1.8, stop: 7 },
-    Rank { ratio: 8.0, level: 0.22, dull: 1.8, stop: 7 },
-    Rank { ratio: 1.0, level: 0.62, dull: 0.45, stop: 8 },
+/// Principals from the bottom up.
+pub const SIXTEEN: u16 = 1 << 1;
+/// The principal at the pitch of the key.
+pub const EIGHT: u16 = 1 << 2;
+/// An octave above it.
+pub const FOUR: u16 = 1 << 3;
+/// The twelfth.
+pub const TWELFTH: u16 = 1 << 4;
+/// Two octaves above.
+pub const TWO: u16 = 1 << 5;
+/// A pure third, two octaves above.
+pub const TIERCE: u16 = 1 << 6;
+/// Four ranks at once, high up.
+pub const MIXTURE: u16 = 1 << 7;
+/// A reed at the pitch of the key.
+pub const TRUMPET: u16 = 1 << 8;
+/// A reed two octaves below the bass.
+pub const BOMBARDE: u16 = 1 << 9;
+/// A reed an octave below.
+pub const TROMBONE: u16 = 1 << 10;
+/// A reed an octave above.
+pub const CLARION: u16 = 1 << 11;
+/// Two narrow ranks that beat against each other.
+pub const CELESTE: u16 = 1 << 12;
+/// A second organ on the other side of the nave.
+pub const GALLERY: u16 = 1 << 13;
+/// The smallest pipes, three octaves up, fluttering like a hummingbird.
+pub const HUMMINGBIRD: u16 = 1 << 14;
+const EVERY: u16 = (1 << STOPS) - 1;
+/// Everything that roars.
+pub const TUTTI: u16 = EVERY & !CELESTE & !HUMMINGBIRD;
+/// The principals and the mixture, without reeds.
+pub const PLENUM: u16 = IMAGINED | SIXTEEN | EIGHT | FOUR | TWELFTH | TWO | MIXTURE;
+
+const RANKS: [Rank; 23] = [
+    flue(0.75, 0.55, 2.2, IMAGINED, -0.9),
+    flue(0.5, 0.75, 1.7, SIXTEEN, -0.7),
+    flue(1.0, 1.00, 1.4, EIGHT, -0.2),
+    flue(2.0, 0.70, 1.4, FOUR, 0.3),
+    flue(3.0, 0.40, 1.7, TWELFTH, -0.4),
+    flue(4.0, 0.48, 1.5, TWO, 0.5),
+    flue(5.0, 0.24, 1.9, TIERCE, -0.5),
+    flue(6.0, 0.32, 1.6, MIXTURE, -0.6),
+    flue(8.0, 0.32, 1.6, MIXTURE, 0.6),
+    flue(12.0, 0.26, 1.8, MIXTURE, 0.1),
+    flue(16.0, 0.22, 1.8, MIXTURE, -0.1),
+    reed(1.0, 1.45, 2800.0, TRUMPET, 0.4),
+    reed(0.25, 2.30, 1000.0, BOMBARDE, 0.9),
+    flue(0.25, 0.50, 1.2, BOMBARDE, -0.9),
+    reed(0.5, 1.75, 1700.0, TROMBONE, -0.5),
+    reed(2.0, 0.95, 3800.0, CLARION, -0.3),
+    off(Rank { ratio: 1.0, level: 0.55, build: Build::Narrow, stop: CELESTE, at: -0.8, off: 0.0 }, -4.0),
+    off(Rank { ratio: 1.0, level: 0.55, build: Build::Narrow, stop: CELESTE, at: 0.8, off: 0.0 }, 9.0),
+    off(flue(1.0, 0.75, 1.3, GALLERY, 0.9), 4.0),
+    off(flue(2.0, 0.60, 1.3, GALLERY, -0.9), 3.0),
+    off(reed(1.0, 0.60, 3000.0, GALLERY, 0.7), 5.0),
+    off(flue(8.0, 0.30, 2.6, HUMMINGBIRD, 0.6), 3.0),
+    off(flue(6.0, 0.14, 2.6, HUMMINGBIRD, -0.7), -3.0),
 ];
+
+/// Eight partials of a pipe.
+struct Pipe {
+    tones: Tones,
+    line: usize,
+    rank: usize,
+    /// Partials below these eight.
+    below: usize,
+    speaks: bool,
+    /// Whether something is still to be heard of it.
+    heard: bool,
+}
+
+impl Pipe {
+    /// All pipes there are. The deepest stand only behind the last line, the pedal.
+    fn all() -> Vec<Pipe> {
+        let of = |line: usize, rank: usize| {
+            (0..RANKS[rank].eights()).map(move |e| Pipe {
+                tones: Tones::STILL,
+                line,
+                rank,
+                below: 8 * e,
+                speaks: false,
+                heard: false,
+            })
+        };
+        (0..LINES)
+            .flat_map(|l| (0..RANKS.len()).map(move |r| (l, r)))
+            .filter(|(l, r)| *l == BASS || RANKS[*r].stop & (IMAGINED | BOMBARDE) == 0)
+            .flat_map(|(l, r)| of(l, r))
+            .collect()
+    }
+
+    /// Where it sounds for this key. Where the pipes end a rank begins again lower, no two
+    /// agree to the cent, and the wind trembles.
+    fn hertz(&self, key: f64, seconds: f64) -> f64 {
+        let (rank, i) = (&RANKS[self.rank], self.line * 7 + self.rank * 11);
+        let own = 1.8 * ((i % 13) as f64 / 6.0 - 1.0);
+        let wind = 0.9 * (TAU * (0.11 + 0.017 * (i % 17) as f64) * seconds + i as f64).sin();
+        let mut hz = hertz(key) * rank.ratio * 2f64.powf((rank.off + own + wind) / 1200.0);
+        while hz > if rank.stop == HUMMINGBIRD { 8_500.0 } else { 5_000.0 } {
+            hz *= 0.5;
+        }
+        hz
+    }
+}
 
 /// The stops an organist would have drawn by this quarter of a piece.
 pub fn drawn(quarter: usize) -> u16 {
-    [0b0_0000_1100, 0b0_0000_1110, 0b0_0011_1111, FULL][quarter.min(3)]
+    [EIGHT | FOUR, SIXTEEN | EIGHT | FOUR | TWO, PLENUM | TRUMPET, TUTTI][quarter.min(3)]
 }
 
 /// Who plays, in the order of their numbers.
@@ -220,25 +367,35 @@ struct Line {
     turns: f64,
 }
 
-/// A tank of sixteen echoes that feed each other: the walls.
+/// A tank of sixteen echoes that feed each other, and before it the first few walls.
 struct Hall {
     lines: Box<[[f32; Hall::LONG]; 16]>,
     at: usize,
     dark: [f32; 16],
     keep: [f32; 16],
     open: f32,
-    first: Box<[f32; Hall::LONG]>,
-    diffuse: Box<[[f32; 1024]; 3]>,
+    /// What was sung into it, left and right.
+    first: Box<[[f32; Hall::LONG]; 2]>,
+    diffuse: Box<[[[f32; 1024]; 3]; 2]>,
     late: usize,
+    /// The nearest walls: how late and how strong.
+    walls: [(usize, f32); Hall::WALLS.len()],
     size: f64,
     wet: f32,
+    /// Share that comes straight from the instruments.
+    dry: f32,
+    /// What the stone gives to the deep tones, and their state at either ear.
+    deep: f32,
+    low: [[f32; 2]; 2],
 }
 
 impl Hall {
     const LONG: usize = 8192;
     const ECHO: [usize; 16] =
         [1559, 1753, 1979, 2203, 2423, 2671, 2939, 3217, 3527, 3847, 4177, 4549, 4937, 5347, 5783, 6229];
-    const SMALL: [usize; 3] = [149, 373, 823];
+    const SMALL: [[usize; 3]; 2] = [[149, 373, 823], [167, 401, 787]];
+    /// Seconds to pillars, walls, vault and the far end of a cathedral, and back.
+    const WALLS: [f64; 7] = [0.019, 0.031, 0.043, 0.059, 0.078, 0.103, 0.141];
 
     fn new() -> Self {
         let mut h = Hall {
@@ -247,11 +404,15 @@ impl Hall {
             dark: [0.0; 16],
             keep: [0.0; 16],
             open: 0.3,
-            first: Box::new([0.0; Self::LONG]),
-            diffuse: Box::new([[0.0; 1024]; 3]),
+            first: Box::new([[0.0; Self::LONG]; 2]),
+            diffuse: Box::new([[[0.0; 1024]; 3]; 2]),
             late: 0,
+            walls: [(0, 0.0); 7],
             size: -1.0,
             wet: 0.0,
+            dry: 1.0,
+            deep: 0.0,
+            low: [[0.0; 2]; 2],
         };
         h.resize(0.85);
         h
@@ -263,9 +424,15 @@ impl Hall {
         let seconds = Self::seconds(size);
         self.keep = Self::ECHO.map(|d| (-6.9078 * d as f64 / RATE / seconds).exp() as f32);
         // stone keeps the low tones, air and plaster eat the high ones
-        self.open = (0.62 - 0.22 * size) as f32;
+        self.open = (0.62 - 0.16 * size) as f32;
         self.late = ((0.008 + 0.037 * size) * RATE) as usize;
-        self.wet = (0.10 + 0.34 * size) as f32;
+        self.wet = (0.10 + 0.56 * size * size) as f32;
+        self.deep = (1.1 * size * size) as f32;
+        self.dry = (1.0 - 0.25 * size) as f32;
+        self.walls = Self::WALLS.map(|t| {
+            let t = t * (0.25 + 0.75 * size);
+            ((t * RATE) as usize, ((0.10 + 0.32 * size) * (-t / 0.09).exp()) as f32)
+        });
     }
 
     /// How long it takes to fall by 60 dB.
@@ -274,22 +441,35 @@ impl Hall {
     }
 
     #[inline]
-    fn run(&mut self, x: f32) -> [f32; 2] {
+    fn run(&mut self, x: [f32; 2]) -> [f32; 2] {
         const MASK: usize = Hall::LONG - 1;
         self.at = (self.at + 1) & MASK;
-        self.first[self.at] = x;
-        let mut x = self.first[self.at.wrapping_sub(self.late) & MASK];
-        for (line, d) in self.diffuse.iter_mut().zip(Self::SMALL) {
-            let old = line[self.at.wrapping_sub(d) & 1023];
-            let y = x + 0.62 * old;
-            line[self.at & 1023] = y;
-            x = old - 0.62 * y;
+        let mut early = [0.0f32; 2];
+        let mut into = [0.0f32; 2];
+        for side in 0..2 {
+            self.first[side][self.at] = x[side];
+        }
+        for (k, (d, g)) in self.walls.iter().enumerate() {
+            // every other wall lies across the nave
+            for side in 0..2 {
+                early[side] += g * self.first[side ^ (k & 1)][self.at.wrapping_sub(d + 23 * side * k) & MASK];
+            }
+        }
+        for side in 0..2 {
+            let mut x = self.first[side][self.at.wrapping_sub(self.late) & MASK];
+            for (line, d) in self.diffuse[side].iter_mut().zip(Self::SMALL[side]) {
+                let old = line[self.at.wrapping_sub(d) & 1023];
+                let y = x + 0.62 * old;
+                line[self.at & 1023] = y;
+                x = old - 0.62 * y;
+            }
+            into[side] = x;
         }
         let mut v: [f32; 16] = core::array::from_fn(|i| {
             let y = self.lines[i][self.at.wrapping_sub(Self::ECHO[i]) & MASK];
             self.dark[i] += self.open * (y - self.dark[i]);
             // most of it low, a share as bright as it came
-            self.keep[i] * (0.12 * y + 0.88 * self.dark[i])
+            self.keep[i] * (0.14 * y + 0.86 * self.dark[i])
         });
         let out = [
             v[0] - v[3] + v[5] - v[6] + v[8] - v[11] + v[13] - v[14],
@@ -302,19 +482,29 @@ impl Hall {
             }
         }
         for (i, y) in v.iter().enumerate() {
-            self.lines[i][self.at] = 0.25 * y + if i & 1 == 0 { x } else { -x };
+            let x = if i & 2 == 0 { into[i & 1] } else { -into[i & 1] };
+            self.lines[i][self.at] = 0.25 * y + x;
         }
-        out.map(|y| self.wet * y)
+        [0, 1].map(|e| {
+            let y = self.wet * out[e] + early[e];
+            // below about 130 Hz the walls give more back than they get from the middle
+            let low = &mut self.low[e];
+            low[0] += 0.017 * (y - low[0]);
+            low[1] += 0.017 * (low[0] - low[1]);
+            y + self.deep * low[1]
+        })
     }
 }
 
 /// The band, its sequencer and its room.
 pub struct Band {
-    page: Page,
+    page: Box<Page>,
     /// Beats a minute, and how many times faster at the end.
     tempo: [f64; 2],
     /// Steps in a beat.
     split: usize,
+    /// Where tempo and stops change, see [`Turn`].
+    turns: &'static [Turn],
     /// First step, the one after the last, and steps of silence before it begins again.
     span: [usize; 3],
     place: f64,
@@ -331,7 +521,7 @@ pub struct Band {
     alone: bool,
     /// How far the wind gives way when many pipes speak.
     wind: f64,
-    pipes: [[Tones; RANKS.len()]; LINES],
+    pipes: Vec<Pipe>,
     flute: Tones,
     hammers: [Hammer; HAMMERS],
     bows: [Bow; 3],
@@ -354,7 +544,8 @@ impl Band {
             Bow { line, size, violin: Violin::new(&p, seed + n), dir: 1.0, out: [[0.0; 2]; FRAME], e: 0.0, still: 0 }
         };
         let mut band = Band {
-            page: [[0; STEPS]; LINES],
+            page: empty(),
+            turns: &[],
             tempo: [92.0, 1.0],
             split: 4,
             span: [0, STEPS, 0],
@@ -369,7 +560,7 @@ impl Band {
             stops: drawn(0),
             alone: true,
             wind: 0.0,
-            pipes: [[Tones::STILL; RANKS.len()]; LINES],
+            pipes: Pipe::all(),
             flute: Tones::STILL,
             hammers: [Hammer { strings: [Tones::STILL; 3], line: 0, down: false, age: u32::MAX }; HAMMERS],
             bows: [bow(0, Size::Violin, 1), bow(1, Size::Violin, 2), bow(BASS, Size::Cello, 3)],
@@ -411,10 +602,10 @@ impl Band {
     }
 
     /// Put a score on the stand and begin with it.
-    pub fn stand(&mut self, s: &Score) {
-        (self.page, self.split, self.tempo) = (s.page, s.split, [s.tempo, 1.0]);
-        // two seconds or so for the walls
-        self.span = [0, s.steps, (s.tempo / 20.0).ceil() as usize * s.split];
+    pub fn stand(&mut self, s: Score) {
+        (self.page, self.split, self.tempo, self.turns) = (s.page, s.split, [s.tempo, 1.0], &[]);
+        // four seconds or so for the walls
+        self.span = [0, s.steps, (s.tempo / 15.0).ceil() as usize * s.split];
         (self.place, self.step) = (0.0, None);
         self.lines.iter_mut().for_each(|l| l.open = false);
     }
@@ -422,16 +613,28 @@ impl Band {
     /// Concert `n` of [`CONCERTS`], in the way it is meant to be played.
     pub fn concert(&mut self, n: usize) {
         let c = &CONCERTS[n.min(CONCERTS.len() - 1)];
-        self.stand(&c.score());
+        self.stand(c.score());
+        self.turns = c.turns;
         (self.tempo, self.level, self.alone) = (c.tempo, c.levels, c.stops.1);
         self.part = c.parts.map(Part::at);
         self.stops = if self.alone { drawn(0) } else { c.stops.0 };
         self.room(c.room);
     }
 
+    /// Go on from this step.
+    pub fn place(&mut self, step: usize) {
+        (self.place, self.step) = (step.clamp(self.span[0], self.span[1] - 1) as f64 - self.span[0] as f64, None);
+        self.lines.iter_mut().for_each(|l| l.open = false);
+    }
+
+    /// What the score says about this step.
+    fn turn(&self, step: usize) -> Option<&'static Turn> {
+        self.turns.iter().take_while(|t| t.beat * self.split <= step).last()
+    }
+
     /// An empty page of four bars that go round without a pause.
     pub fn clear(&mut self) {
-        self.stand(&Score { page: [[0; STEPS]; LINES], steps: 64, split: 4, tempo: 120.0 });
+        self.stand(Score { page: empty(), steps: 64, split: 4, tempo: 120.0 });
         self.span[2] = 0;
     }
 
@@ -480,7 +683,7 @@ impl Band {
     /// Draw stops: a bit each. `alone` leaves it to [`drawn`].
     pub fn stops(&mut self, which: u16, alone: bool) {
         self.alone = alone;
-        self.stops = which & FULL;
+        self.stops = which & EVERY;
     }
 
     /// Beats a minute.
@@ -512,7 +715,7 @@ impl Band {
         let begins = step != self.step;
         self.step = step;
         if let (true, true, Some(s)) = (begins, self.alone, step) {
-            self.stops = drawn(4 * (s - from) / (to - from));
+            self.stops = self.turn(s).map_or_else(|| drawn(4 * (s - from) / (to - from)), |t| t.stops);
         }
         let left = 1.0 - self.place.fract();
         for (v, l) in self.lines.iter_mut().enumerate() {
@@ -543,7 +746,8 @@ impl Band {
         // slowly faster, most of it late
         let gone = (self.place / (to - from) as f64).min(1.0);
         let faster = 1.0 + (self.tempo[1] - 1.0) * gone * gone;
-        self.place += self.tempo[0] * faster * self.split as f64 / 60_000.0;
+        let pace = self.turn(from + whole).map_or(1.0, |t| t.pace);
+        self.place += self.tempo[0] * pace * faster * self.split as f64 / 60_000.0;
         let long = (to - from + rest) as f64;
         if self.place >= long {
             self.place -= long;
@@ -553,42 +757,46 @@ impl Band {
 
     fn blow(&mut self) {
         // many pipes at once pull the wind down, and the pitch with it
-        let pull: f64 =
-            self.lines.iter().filter(|l| l.open).map(|_| f64::from(self.stops.count_ones()) / (STOPS * 5) as f64).sum();
+        let open = self.lines.iter().filter(|l| l.open).count() as f64;
+        let pull = open * f64::from(self.stops.count_ones()) / (5 * STOPS) as f64;
         self.wind += 0.012 * (pull - self.wind);
         let flat = 1.0 - 0.0016 * self.wind;
-        for (v, (l, row)) in self.lines.iter().zip(&mut self.pipes).enumerate() {
-            for (r, (rank, p)) in RANKS.iter().zip(row).enumerate() {
-                let drawn = self.stops >> rank.stop & 1 != 0 && (rank.stop != 0 || v == BASS);
-                let on = l.open && drawn && self.now[Player::Organ as usize] > 0.0;
-                if on && (l.age == 0.0 || p.goal[0] == 0.0) {
-                    // no two pipes agree to the cent, and where they end a rank begins again lower
-                    let off = ((v * 7 + r * 11) % 13) as f64 / 6.0 - 1.0;
-                    let mut hz = hertz(l.key) * rank.ratio * 2f64.powf(off * 0.018 / 12.0);
-                    while hz > 2600.0 {
-                        hz *= 0.5;
-                    }
-                    // big pipes speak late, and their upper partials come first
-                    let speak = (0.010 + 1.4 / hz).min(0.060);
-                    for k in 0..LANES {
-                        let n = (k + 1) as f64;
-                        p.goal[k] = if n * hz < 15_000.0 { (rank.level * n.powf(-rank.dull)) as f32 } else { 0.0 };
-                        p.rate[k] = rate(speak / (1.0 + 0.5 * k as f64));
-                    }
-                    p.breathe(0.010 * rank.level, 0.025, 2.9 * hz, 0.5 * hz);
-                    p.tune(|k| hz * (k + 1) as f64);
-                } else if !on && p.goal[0] != 0.0 {
-                    p.goal = [0.0; LANES];
-                    p.rate = [rate(0.022); LANES];
+        let plays = self.now[Player::Organ as usize] > 0.0;
+        let seconds = self.ms as f64 / 1000.0;
+        for (i, p) in self.pipes.iter_mut().enumerate() {
+            let (l, rank) = (&self.lines[p.line], &RANKS[p.rank]);
+            let on = plays && l.open && self.stops & rank.stop != 0;
+            if on && (l.age == 0.0 || !p.speaks) {
+                (p.speaks, p.heard) = (true, true);
+                let hz = p.hertz(l.key, seconds);
+                // all pipes of a rank are equally strong, whatever their partials
+                let whole: f64 = (1..=8 * rank.eights()).map(|n| rank.partial(n as f64, hz).powi(2)).sum();
+                // the pedal has the biggest pipes of the house
+                let pedal = if p.line == BASS { 1.35 } else { 1.0 };
+                let level = pedal * rank.level / whole.sqrt();
+                // big pipes speak late, and their upper partials come first; a tongue is quick
+                let quick = if matches!(rank.build, Build::Reed(_)) { 0.5 } else { 1.0 };
+                let speak = quick * (0.010 + 1.4 / hz).min(0.060);
+                for k in 0..LANES {
+                    let n = (p.below + k + 1) as f64;
+                    p.tones.goal[k] = (level * rank.partial(n, hz)) as f32;
+                    p.tones.rate[k] = rate(speak / (1.0 + 0.4 * (n - 1.0).min(7.0)));
                 }
-                // the wind moves everybody a little
-                if on && self.ms % 8 == (v + r) as u64 % 8 {
-                    let off = ((v * 7 + r * 11) % 13) as f64 / 6.0 - 1.0;
-                    let mut hz = hertz(l.key) * rank.ratio * 2f64.powf(off * 0.018 / 12.0);
-                    while hz > 2600.0 {
-                        hz *= 0.5;
-                    }
-                    p.tune(|k| hz * flat * (k + 1) as f64);
+                if p.below == 0 {
+                    p.tones.breathe(0.010 * rank.level, 0.025, (2.9 * hz).min(6_000.0), 0.5 * hz);
+                }
+                p.tones.tune(|k| hz * flat * (p.below + k + 1) as f64);
+            } else if !on && p.speaks {
+                p.speaks = false;
+                p.tones.goal = [0.0; LANES];
+                p.tones.rate = [rate(0.022); LANES];
+            } else if on && self.ms % 8 == i as u64 % 8 {
+                let hz = p.hertz(l.key, seconds);
+                p.tones.tune(|k| hz * flat * (p.below + k + 1) as f64);
+                if rank.stop == HUMMINGBIRD {
+                    // one partial is nearly all of it, so it is the level
+                    let wings = 1.0 + 0.45 * (TAU * 8.5 * seconds + i as f64).sin();
+                    p.tones.goal[0] = (rank.level * wings) as f32;
                 }
             }
         }
@@ -736,37 +944,52 @@ impl Band {
         });
         // melody left of the middle, bass right of it, as they sit
         const SEAT: [f32; LINES] = [-0.35, 0.3, 0.0, 0.5, -0.2, 0.2, 0.4, 0.15];
-        let pipes = self.pipes.map(|row| row.map(|p| !p.silent()));
         let hammers = self.hammers.map(|h| h.strings.iter().any(|s| !s.silent()));
         let flute = !self.flute.silent();
         // more stops, more sound, but not as many times more
-        let organ = 0.115;
+        let organ = 0.041f32;
         let mut power = [0.0f32; LINES];
+        let hiss: [f32; FRAME] = core::array::from_fn(|_| {
+            self.noise ^= self.noise << 13;
+            self.noise ^= self.noise >> 17;
+            self.noise ^= self.noise << 5;
+            self.noise as i32 as f32 / 2_147_483_648.0
+        });
+        // the pipes one after another, each for the whole millisecond
+        let (mut near, mut far) = ([[0.0f32; FRAME]; 2], [[0.0f32; FRAME]; 2]);
+        for p in self.pipes.iter_mut().filter(|p| p.heard) {
+            let rank = &RANKS[p.rank];
+            let of = |k: usize| {
+                let share = [before, self.share][k][p.line][Player::Organ as usize];
+                organ * share * level[Player::Organ as usize][k]
+            };
+            let (a, b) = (of(0), (of(1) - of(0)) / FRAME as f32);
+            // from the gallery it comes mostly by way of the walls
+            let (direct, walls) = if rank.stop == GALLERY { (0.3, 0.9) } else { (1.0, 0.0) };
+            let sides = [1.0 - rank.at, 1.0 + rank.at];
+            for i in 0..FRAME {
+                let y = (a + b * i as f32) * p.tones.sound(hiss[i]);
+                power[p.line] += y * y;
+                for side in 0..2 {
+                    near[side][i] += direct * sides[side] * y;
+                    far[side][i] += walls * sides[side] * y;
+                }
+            }
+            p.heard = !p.tones.silent();
+        }
         for (i, o) in out.iter_mut().enumerate() {
             let u = i as f32 / FRAME as f32;
             let on = |[a, b]: [f32; 2]| a + u * (b - a);
             let share =
                 |v: usize, w: Player| on([before[v][w as usize], self.share[v][w as usize]]) * on(level[w as usize]);
-            self.noise ^= self.noise << 13;
-            self.noise ^= self.noise >> 17;
-            self.noise ^= self.noise << 5;
-            let noise = self.noise as i32 as f32 / 2_147_483_648.0;
-            let mut sum = [0.0f32; 2];
+            let noise = hiss[i];
+            let far = [far[0][i], far[1][i]];
+            let mut sum = [near[0][i], near[1][i]];
             let mut add = |v: usize, y: f32, at: f32| {
                 power[v] += y * y;
                 sum[0] += y * (1.0 - at);
                 sum[1] += y * (1.0 + at);
             };
-            for (v, row) in self.pipes.iter_mut().enumerate() {
-                let wind = organ * share(v, Player::Organ);
-                for (r, p) in row.iter_mut().enumerate() {
-                    if pipes[v][r] {
-                        // the ranks stand in different cases
-                        let at = ((r * 5 + v * 3) % 9) as f32 / 6.0 - 0.67;
-                        add(v, wind * p.sound(noise), at);
-                    }
-                }
-            }
             if flute {
                 add(0, 0.22 * share(0, Player::Flute) * self.flute.sound(noise), -0.1);
             }
@@ -778,8 +1001,9 @@ impl Band {
             for b in &self.bows {
                 add(b.line, 0.55 * share(b.line, Player::Strings) * (b.out[i][0] + b.out[i][1]), SEAT[b.line]);
             }
-            let back = self.hall.run(0.5 * (sum[0] + sum[1]));
-            for (o, y) in o.iter_mut().zip([sum[0] + back[0], sum[1] + back[1]]) {
+            let back = self.hall.run([0, 1].map(|e| 0.7 * sum[e] + 0.3 * sum[1 - e] + far[e]));
+            let dry = self.hall.dry;
+            for (o, y) in o.iter_mut().zip([dry * sum[0] + back[0], dry * sum[1] + back[1]]) {
                 // nothing is cut off: what would be too loud leans against the ceiling
                 let y = 0.36 * y;
                 let over = (y.abs() - 0.7).max(0.0);
@@ -866,6 +1090,7 @@ mod tests {
         b.share = [b.part.map(|p| p.share(1e9)); LINES];
         b.room(0.0);
         b.hall.wet = 0.0;
+        b.hall.walls = [(0, 0.0); 7];
         b.stops(0b100, false);
         b
     }
@@ -902,12 +1127,12 @@ mod tests {
             partial(&play(&mut b, 1_200)[24_000..], hz).norm()
         };
         // on A2, 110 Hz: 16 foot an octave below, 10 2/3 its pure fifth
-        assert!(at(0b10, 55.0) > 0.01 && at(0b100, 55.0) < 1e-4);
-        assert!(at(0b1, 82.5) > 0.01);
+        assert!(at(0b10, 55.0) > 0.004 && at(0b100, 55.0) < 1e-4);
+        assert!(at(0b1, 82.5) > 0.004);
         // the ear hears 27.5 Hz in this, and it is not there
         assert!(at(0b11, 27.5) < 0.02 * at(0b11, 55.0));
         // mixture
-        assert!(at(0b1000_0000, 660.0) > 0.003);
+        assert!(at(0b1000_0000, 660.0) > 0.001);
     }
 
     #[test]
@@ -928,7 +1153,8 @@ mod tests {
         let fall = |size: f64| {
             let mut h = Hall::new();
             h.resize(size);
-            let y: Vec<f64> = (0..240_000).map(|i| f64::from(h.run(if i == 0 { 1.0 } else { 0.0 })[0])).collect();
+            let y: Vec<f64> =
+                (0..240_000).map(|i| f64::from(h.run(if i == 0 { [1.0; 2] } else { [0.0; 2] })[0])).collect();
             assert!(y.iter().all(|v| v.is_finite()));
             let level = |s: f64| db(rms(&y[(s * RATE) as usize..][..9_600]));
             // seconds for 60 dB, from the fall between two places
@@ -941,23 +1167,40 @@ mod tests {
     }
 
     #[test]
-    fn bach_grows_and_nothing_is_cut_off() {
-        let mut b = Band::new(7);
-        for w in 0..PLAYERS {
-            b.level(w, 1.0, 0);
+    fn a_full_organ_roars_and_nothing_is_cut_off() {
+        // a chord over a deep bass
+        let chord = |stops: u16| {
+            let mut b = one(Player::Organ, BASS, 38, 0);
+            for (v, k) in [74, 69, 65, 62, 57].into_iter().enumerate() {
+                b.write(v, 0, k);
+                (1..64).for_each(|s| assert!(b.write(v, s, HOLD)));
+            }
+            b.stops(stops, false);
+            play(&mut b, 1_200)[24_000..].to_vec()
+        };
+        let (small, full) = (chord(EIGHT | FOUR), chord(TUTTI));
+        assert!(db(rms(&full)) > db(rms(&small)) + 8.0);
+        assert!(full.iter().all(|y| y.abs() < 1.0));
+        // a low reed speaks where the ear is sharp, and a flue pipe of the same pitch does not
+        let high = |stops: u16| {
+            let mut b = one(Player::Organ, BASS, 38, 0);
+            b.stops(stops, false);
+            let x = play(&mut b, 1_200);
+            let hz = hertz(38.0) * 0.5;
+            (24..32).map(|n| partial(&x[24_000..], f64::from(n) * hz).norm()).sum::<f64>()
+        };
+        assert!(high(TROMBONE) > 20.0 * high(SIXTEEN), "{} {}", high(TROMBONE), high(SIXTEEN));
+    }
+
+    #[test]
+    fn every_concert_stays_under_the_ceiling() {
+        for n in 0..CONCERTS.len() {
+            let mut b = Band::new(7);
+            b.concert(n);
+            (0..PLAYERS).for_each(|w| b.level(w, 1.0, 0));
+            b.stops(TUTTI, false);
+            assert!(play(&mut b, 1_500).iter().all(|v| v.abs() < 1.0));
         }
-        let bar = (4.0 * 60_000.0 / 92.0) as usize;
-        let bars: Vec<f64> = (0..8)
-            .map(|_| play(&mut b, bar))
-            .map(|x| {
-                assert!(x.iter().all(|v| v.abs() < 1.0));
-                rms(&x)
-            })
-            .collect();
-        let mut organ = Band::new(7);
-        let loud: Vec<f64> = (0..8).map(|_| db(rms(&play(&mut organ, bar)))).collect();
-        assert!(loud[7] > loud[0] + 3.0, "{loud:?}");
-        assert!(bars.iter().all(|b| *b > 0.03), "{bars:?}");
     }
 
     #[test]
@@ -983,8 +1226,9 @@ mod tests {
     fn places_and_keys_that_do_not_exist_are_refused() {
         let mut b = Band::new(1);
         assert!(!b.write(LINES, 0, 60) && !b.write(0, STEPS, 60) && !b.write(0, 0, 5) && !b.write(0, 0, 120));
-        assert!(*b.page() == CONCERTS[0].score().page);
-        b.span(5000, 0, 9999);
+        assert!(*b.page() == *CONCERTS[0].score().page);
+        b.place(99_999);
+        b.span(50_000, 0, 99_999);
         b.tempo(1e9);
         play(&mut b, 300);
     }

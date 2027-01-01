@@ -655,14 +655,22 @@ string nothing couples the two waves. Long tones on this instrument are bad on e
 ## The band
 
 Piano, organ, flute and bowed strings under a tracker. `band.rs` plays one fixed page, 8 lines
-of 1536 steps, a byte each: silence, "goes on", or a key. Nothing is allocated while it plays,
+of 13 824 steps, a byte each: silence, "goes on", or a key. Nothing is allocated while it plays,
 and edits, stops and MIDI files are numbered deeds like everything else, so a take can be
 rendered again to the bit.
 
-An organ is many pipes on one key. Ten ranks at pure intervals speak, the big ones late, each a
-little out of tune, and the wind sags when many do. Sixteen echoes that feed each other make the
-room, 0.8 s in a parlour and 7.2 s in a cathedral. From the first quarter of a piece to the last
-the stops are drawn one by one.
+An organ is many pipes on one key: 23 ranks on 15 stops, at pure intervals, the big ones late,
+each a little out of tune and trembling, and the wind sags when many speak. The first version had
+ten ranks of eight partials and sounded like a MIDI file. A pipe of 37 Hz with eight partials
+ends at 300 Hz, and a big organ roars above that: the reeds (trumpet, 16′, 32′) have 32 partials
+now. A second organ stands across the nave and is heard mostly by way of the walls. Seven first
+echoes and then sixteen that feed each other make the room, in stereo, 0.8 s in a parlour and
+7.2 s in a cathedral, where the walls also give more of everything below 130 Hz back. A measured
+cathedral was not the model.
+
+Loudness alone does nothing for long. In BWV 1047 the soloists get a celeste and a 1′ that
+flutters, at about −21 dB, the orchestra everything, at about −6; before three of the entries the stops are
+drawn one a beat. At the loudest places 2 to 4 % of the samples lean against the soft ceiling.
 
 Two things are done by the ear. 16′ and its fifth, 10⅔′, make it hear a 32′: on A2 there is less
 than 2 % of 27.5 Hz in the sound. And it names an instrument by its first moments. Each
@@ -670,11 +678,16 @@ player can give the whole note, its beginning, or what follows after about 80 ms
 SY99 joined sampled beginnings to computed tones. The Prelude in C begins as a piano and goes on
 as an organ with a flute.
 
-On one thread here the organ alone runs at 25 to 40 times real time, with three bowed strings at
-about 3, which is more than the circle's last act. Not measured on a phone. Piano, flute and pipes
+On one thread here the organ alone runs at about 10 times real time, with three bowed strings at
+about 2 to 3, as the circle's last act. Not measured on a phone. Piano, flute and pipes
 are sums of partials made to sound plausible, not simulations and not fitted to instruments.
 
 Concerts are MIDI files of Mutopia's public domain editions, put on the page by
 `examples/bake.rs`: BWV 1047, 565, 1050, 1043 and 846, Beethoven's Fifth, Grieg's Mountain King,
-Mozart's Rondo alla Turca. They are beginnings, except the Mountain King and the Prelude, and the last chord of
-BWV 1047 is held. Chords are dealt to eight lines, so the thickest lose a tone.
+Mozart's Rondo alla Turca. BWV 1047's first movement, the Toccata and Fugue, the Mountain King and the Prelude are whole, the others are beginnings, Chords are dealt to eight lines, so the thickest lose a tone.
+
+The Toccata and Fugue has 143 bars and lasts eight and a half minutes. Its runs and triplets need 24 steps a
+beat; the tracker shows every third. Stops and tempo change at 29 places (`score::TOCCATA`),
+in BWV 1047 at 41 (`score::BRANDENBURG`), where solo and orchestra alternate in the score.
+Bach left no stops, so both are readings and not sources. In BWV 1047 a tone that two parts begin
+together is played once.

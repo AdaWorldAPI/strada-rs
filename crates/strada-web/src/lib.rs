@@ -147,7 +147,7 @@ pub extern "C" fn midi_room(n: usize) -> usize {
 #[unsafe(no_mangle)]
 pub extern "C" fn midi() -> bool {
     let score = strada::score::read(&FILE.take());
-    with(|h| match (h.director.band(), &score) {
+    with(|h| match (h.director.band(), score) {
         (Some(band), Some(score)) => {
             band.stand(score);
             true

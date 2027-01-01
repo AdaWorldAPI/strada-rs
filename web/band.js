@@ -4,7 +4,9 @@
 // It is told the same numbered actions as the one that plays, so both hold the same page.
 
 const PLAYERS = ["Strings", "Flute", "Piano", "Organ"];
-const STOP_NAMES = ["10⅔′ for a 32′", "16′", "8′", "4′", "2⅔′", "2′", "1⅗′", "Mixture", "Trumpet"];
+const STOP_NAMES = ["10⅔′ for a 32′", "16′", "8′", "4′", "2⅔′", "2′", "1⅗′", "Mixture", "Trumpet 8′", "Bombarde 32′", "Trombone 16′", "Clarion 4′", "Celeste", "Gallery organ", "Hummingbird 1′"];
+// everything but the celeste, which is for quiet places
+const TUTTI = (1 << 14) - 1 - (1 << 12);
 const KEY_NAMES = ["C-", "C#", "D-", "D#", "E-", "F-", "F#", "G-", "G#", "A-", "A#", "B-"];
 // two rows of letters are two octaves, as in the trackers of 1987
 const TYPED = Object.fromEntries("KeyZ KeyS KeyX KeyD KeyC KeyV KeyG KeyB KeyH KeyN KeyJ KeyM Digit0 . KeyQ Digit2 KeyW Digit3 KeyE KeyR Digit5 KeyT Digit6 KeyY Digit7 KeyU KeyI".split(" ").map((k, i) => [k, i > 12 ? i - 2 : i]));
@@ -81,6 +83,8 @@ class Band {
       this.act(DO.stops, this.drawn() ^ (1 << i), 0);
       this.refresh();
     };
+    $("tutti").onclick = () => (this.act(DO.stops, TUTTI, 0), this.refresh());
+    $("small").onclick = () => (this.act(DO.stops, 0b1100, 0), this.refresh());
     $("aloneStops").onchange = () => (this.act(DO.stops, this.drawn(), +$("aloneStops").checked), this.refresh());
     $("tempo").oninput = () => (this.act(DO.tempo, number("tempo")), this.numbers());
     $("hall").oninput = () => (this.act(DO.room, number("hall") / 100), this.numbers());
@@ -100,6 +104,11 @@ class Band {
       shorter: () => this.stretch(0.5),
     };
     for (const k in edit) $(k).onclick = () => (edit[k](), (this.stale = true));
+    $("bandStrip").oninput = () => {
+      const s = this.state();
+      this.follow = $("follow").checked = true;
+      this.act(DO.place, s.from + Math.round((number("bandStrip") / 1000) * (s.steps - 1)));
+    };
     $("follow").onchange = () => (this.follow = $("follow").checked);
     const c = $("tracker");
     c.onpointerdown = (e) => {
@@ -107,7 +116,7 @@ class Band {
         row = Math.floor((e.clientY - b.top - this.head) / this.high) - Math.floor(this.rows / 2);
       const line = Math.floor((e.clientX - b.left - this.left) / this.wide);
       const s = this.state();
-      this.cursor = [clamp(line, 0, this.lines - 1), clamp(this.middle + row, 0, s.to - 1)];
+      this.cursor = [clamp(line, 0, this.lines - 1), clamp(this.middle + row * this.grain(), 0, s.to - 1)];
       this.follow = false;
       this.refresh();
     };
@@ -115,7 +124,7 @@ class Band {
     c.onkeydown = (e) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const s = this.state();
-      const go = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0], PageUp: [0, -4 * s.split], PageDown: [0, 4 * s.split], Home: [0, -1e4], End: [0, 1e4] }[e.code];
+      const go = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0], PageUp: [0, (-4 * s.split) / this.grain()], PageDown: [0, (4 * s.split) / this.grain()], Home: [0, -1e4], End: [0, 1e4] }[e.code];
       if (go) this.move(...go);
       else if (e.code === "Backspace" || e.code === "Delete") this.write(0), this.move(0, 1);
       else if (e.code === "Enter") this.write(1), this.move(0, 1);
@@ -142,8 +151,13 @@ class Band {
     for (let i = step; key < 2 && i >= 0; i--) key = page[at + i];
     this.write(key < 2 ? 60 : clamp(key + (page[at + step] > 1 ? by : 0), 24, 96));
   }
+  // finest notes need many steps: then a row is a thirty-second and not every step
+  grain() {
+    return Math.max(1, Math.floor(this.state().split / 8));
+  }
   move(lines, steps) {
     const s = this.state();
+    steps *= this.grain();
     this.follow = false;
     this.cursor = [clamp(this.cursor[0] + lines, 0, this.lines - 1), clamp(this.cursor[1] + steps, 0, s.to - 1)];
     this.stale = true;
@@ -188,7 +202,12 @@ class Band {
   tick(L) {
     if (L) {
       if (L[10] !== this.heard) (this.heard = L[10]), this.lamps();
-      if (L[9] !== this.step) (this.step = L[9]), (this.stale = true);
+      if (L[9] !== this.step) {
+        this.step = L[9];
+        this.stale = true;
+        const s = this.state();
+        if (this.step >= 0 && !$("bandStrip").matches(":active")) $("bandStrip").value = (1000 * (this.step - s.from)) / s.steps;
+      }
     }
     if (this.stale && this.show === "tracker") this.draw();
   }
@@ -214,6 +233,8 @@ class Band {
     if (this.follow && this.step >= 0) this.middle = this.step;
     else if (!this.follow) this.middle = this.cursor[1];
     this.middle ??= 0;
+    const fine = this.grain();
+    this.middle -= this.middle % fine;
     g.font = `${b.width < 500 ? 11 : 14}px ui-monospace, Menlo, Consolas, monospace`;
     g.textBaseline = "middle";
     const half = Math.floor(this.rows / 2),
@@ -221,19 +242,22 @@ class Band {
     g.fillStyle = "#b9b0a2";
     for (let v = 0; v < this.lines; v++) g.fillText(b.width < 500 ? ["Mel", 2, 3, 4, 5, 6, 7, "Bas"][v] : ["Melody", 2, 3, 4, 5, 6, 7, "Bass"][v], this.left + v * this.wide + 4, this.head / 2);
     for (let r = 0; r < this.rows; r++) {
-      const i = this.middle + r - half,
+      const i = this.middle + (r - half) * fine,
         y = this.head + r * this.high;
       if (i < 0 || i >= s.to) continue;
-      if (i === this.step) (g.fillStyle = "rgb(233 180 92 / .28)"), g.fillRect(0, y, b.width, this.high);
+      if (i <= this.step && this.step < i + fine) (g.fillStyle = "rgb(233 180 92 / .28)"), g.fillRect(0, y, b.width, this.high);
       else if (i % s.split === 0) (g.fillStyle = i % bar ? "rgb(240 233 220 / .05)" : "rgb(240 233 220 / .12)"), g.fillRect(0, y, b.width, this.high);
       g.fillStyle = i % s.split ? "rgb(185 176 162 / .5)" : "#b9b0a2";
-      g.fillText(b.width < 500 ? String(i) : `${Math.floor(i / bar) + 1}.${Math.floor((i % bar) / s.split) + 1}.${(i % s.split) + 1}`, 4, y + this.high / 2);
+      g.fillText(b.width < 500 ? String(i / fine) : `${Math.floor(i / bar) + 1}.${Math.floor((i % bar) / s.split) + 1}.${(i % s.split) / fine + 1}`, 4, y + this.high / 2);
       for (let v = 0; v < this.lines; v++) {
-        const key = page[v * each + i],
+        // what begins in this row, else what goes on
+        let key = page[v * each + i];
+        for (let k = 1; key < 2 && k < fine; k++) if (page[v * each + i + k] > 1) key = page[v * each + i + k];
+        const
           x = this.left + v * this.wide;
-        g.fillStyle = key > 1 ? (i === this.step ? "#fff" : "#e9b45c") : "rgb(185 176 162 / .35)";
+        g.fillStyle = key > 1 ? (i <= this.step && this.step < i + fine ? "#fff" : "#e9b45c") : "rgb(185 176 162 / .35)";
         g.fillText(key > 1 ? KEY_NAMES[key % 12] + (Math.floor(key / 12) - 1) : key ? " |" : "---", x + 4, y + this.high / 2);
-        if (!this.follow && v === this.cursor[0] && i === this.cursor[1]) (g.strokeStyle = "#f0e9dc"), g.strokeRect(x + 0.5, y + 0.5, this.wide - 2, this.high - 1);
+        if (!this.follow && v === this.cursor[0] && i <= this.cursor[1] && this.cursor[1] < i + fine) (g.strokeStyle = "#f0e9dc"), g.strokeRect(x + 0.5, y + 0.5, this.wide - 2, this.high - 1);
       }
     }
   }
