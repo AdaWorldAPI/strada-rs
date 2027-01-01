@@ -18,19 +18,24 @@ function engine(binary) {
         return w.hand_give();
       }
       if (c.tape) {
-        new Int16Array(w.memory.buffer, w.tape_room(c.tape.length / 2), c.tape.length).set(c.tape);
+        const at = w.tape_room(c.tape.length / 2); // may move the memory, so first
+        new Int16Array(w.memory.buffer, at, c.tape.length).set(c.tape);
         return w.tape_load();
       }
       for (let i = 0; i < c.tell.length; i += 3) w.tell(c.tell[i], c.tell[i + 1], c.tell[i + 2]);
     },
     render(left, right, at) {
-      const s = new Float32Array(w.memory.buffer, w.render(), 96);
+      const from = w.render(); // may move the memory, so first
+      const s = new Float32Array(w.memory.buffer, from, 96);
       for (let i = 0; i < 48; i++) {
         left[at + i] = s[2 * i];
         right[at + i] = s[2 * i + 1];
       }
     },
-    look: () => new Float32Array(w.memory.buffer, w.look(), size).slice(),
+    look() {
+      const from = w.look();
+      return new Float32Array(w.memory.buffer, from, size).slice();
+    },
   };
 }
 

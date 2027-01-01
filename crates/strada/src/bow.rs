@@ -297,6 +297,14 @@ impl Bowing {
         &self.knows
     }
 
+    /// Another violin is put under the bow, whose string is at rest and has not
+    /// slipped yet: it has to be caught as with a new stroke. What the hand knows it keeps.
+    pub fn exchange(&mut self) {
+        self.gave = 0;
+        (self.stroke, self.pushing) = (self.ms, 1.0);
+        (self.knows.since, self.knows.felt) = (self.ms, 0);
+    }
+
     /// Begin with what was learnt before.
     pub fn recall(&mut self, kept: &[u8; Muscle::BYTES]) {
         self.knows.learn(kept);

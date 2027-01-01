@@ -300,7 +300,8 @@ class Desk {
     new Uint8Array(w.memory.buffer, w.hand_at(), this.hand.length).set(this.hand);
     w.hand_write();
     const title = new TextEncoder().encode(this.name);
-    new Uint8Array(w.memory.buffer, w.letters(title.length), title.length).set(title);
+    const at = w.letters(title.length); // may move the memory, so first
+    new Uint8Array(w.memory.buffer, at, title.length).set(title);
     w.entitle();
     const r = new Uint8Array(w.memory.buffer, w.kept_at(), (this.kept || this.rows).length).slice();
     new DataView(r.buffer).setUint32(16 * 27 + 12, seed, true);

@@ -497,6 +497,7 @@ impl Stage {
         let p = &mut self.players[v];
         p.hand.size = size;
         p.violin = Violin::new(&preset, self.seed + 10 + v as u64);
+        p.hand.exchange();
         p.wood = Wood::new(&preset);
         p.ears = [(); 2].map(|()| (Air::of(&whole), Sympathy::of(&preset)));
     }
@@ -958,6 +959,20 @@ mod tests {
         assert!((new.0 - 1.0).abs() < 0.03, "one slip a period, here {}", new.0);
         assert!(new.1 > old.1 + 3.0, "hair {} after {}", new.1, old.1);
         assert!(new.2 > old.2, "first partial {} after {}", new.2, old.2);
+    }
+
+    #[test]
+    fn another_violin_in_the_middle_of_a_note_does_not_confuse_the_hand() {
+        let tune = Tune::compile(Clock::Pal, &[Line::new(0, SAW, 10, &[(415.0, 300, 10)])], &[(0, 14)], 320);
+        let mut s = Stage::with_tune(&tune, 5);
+        let bow = Mix { chip: [0.0; 3], bow: [1.0, 0.0, 0.0], ..Mix::CHIP };
+        (s.mix, s.target) = (bow, bow);
+        sound(&mut s, 2_000);
+        s.rebuild(Body::Golden, 1.5);
+        // the old count of slips is higher than the new violin's for the next second
+        sound(&mut s, 1_000);
+        let hand = *s.hand(0).knows().to_bytes().iter().max().unwrap();
+        assert!((90..=200).contains(&hand), "{hand}");
     }
 
     #[test]
