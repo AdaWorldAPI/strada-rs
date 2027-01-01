@@ -192,6 +192,28 @@ const tests = {
     assert(await page.evaluate(() => !desk.node && Math.abs(sound.pan.pan.value) < 0.1 && $("desk").hidden));
   },
 
+  async "the part she plays can be faded alone"(page) {
+    await page.evaluate(fiddler);
+    await page.waitForFunction(() => desk.part, null, { timeout: 90000 });
+    const r = await page.evaluate(() => {
+      // how much of a tone is left in the middle of the first note, A4, and of the fifth below it
+      const [x, v] = [desk.tape, desk.part].map((b) => b.getChannelData(0).subarray(9600, 21600));
+      const at = (f, y) => {
+        let [c, s] = [0, 0];
+        y.forEach((a, i) => ((c += a * Math.cos((2 * Math.PI * f * i) / 48000)), (s += a * Math.sin((2 * Math.PI * f * i) / 48000))));
+        return Math.hypot(c, s);
+      };
+      const rest = x.map((a, i) => a - v[i]);
+      $("only").checked = true;
+      $("only").onchange();
+      const mix = (f) => (($("fade").value = f), $("fade").oninput(), desk.share.map((s) => +(s / desk.trim).toFixed(2)));
+      return { lead: at(440, rest) / at(440, x), low: [110, 165].map((f) => at(f, rest) / at(f, x)), song: mix(0), strada: mix(100) };
+    });
+    assert(r.lead < 0.15 && r.low.every((l) => l > 0.85 && l < 1.15), JSON.stringify(r));
+    // one end: the song as it is. The other: the song without that part, and Strada
+    assert(r.song[2] === 0 && r.strada[0] === r.song[0] && r.strada[2] === r.strada[0], JSON.stringify(r));
+  },
+
   async "the recording goes, the page is started again, and she still knows it"(page) {
     await page.evaluate(fiddler);
     await page.waitForFunction(() => desk.lanes && !desk.student, null, { timeout: 60000 });
@@ -227,6 +249,17 @@ const tests = {
     await page.waitForFunction(() => desk.rows.length === 129 * 512 && /^Starwake/.test($("name").textContent));
   },
 
+  async "a concerto at the end, with those who played beforehand"(page) {
+    await page.evaluate(() => play("circle"));
+    await page.waitForFunction(() => sound.taped?.tape, null, { timeout: 120000 });
+    await page.evaluate(() => $("acts").lastElementChild.onclick?.() ?? $("acts").lastElementChild.click());
+    await page.waitForFunction(() => sound.looks.at(-1)?.look[0] > 156, null, { timeout: 60000 });
+    const r = await page.evaluate(() => {
+      const end = sound.looks.slice(-300).map((l) => l.look);
+      return { name: $("name").textContent, chip: Math.max(...end.map((l) => l[9])), bow: Math.max(...end.map((l) => l[21])), clipped: end.at(-1)[12] };
+    });
+    assert(r.name === "Concerto" && r.chip > 0.2 && r.bow > 0.01 && !r.clipped, JSON.stringify(r));
+  },
   async "a state is a piece, and a feeling to play in"(page) {
     await page.evaluate(() => (($("state219").value = 3), $("state219").onchange()));
     await page.waitForFunction(() => sound.looks.at(-1)?.look[0] > 2 && sound.length > 30000, null, { timeout: 60000 });
@@ -257,6 +290,53 @@ const tests = {
     }
   },
 
+  async "a tab can teach her, and its sound is only in memory"(page) {
+    await page.evaluate(async () => {
+      // a share of a tab in which somebody plays four notes again and again
+      navigator.mediaDevices.getDisplayMedia = async () => {
+        const c = sound.ctx,
+          o = new OscillatorNode(c, { type: "sawtooth", frequency: 440 }),
+          g = new GainNode(c, { gain: 0 }),
+          d = c.createMediaStreamDestination();
+        o.connect(g).connect(d);
+        o.start();
+        for (let i = 0; i < 60; i++) {
+          const t = c.currentTime + 0.1 + 0.6 * i;
+          o.frequency.setValueAtTime([440, 494, 523, 659][i % 4], t);
+          // as softly as the fiddler, who is no switch
+          g.gain.setValueAtTime(0, t);
+          g.gain.linearRampToValueAtTime(0.25, t + 0.04);
+          g.gain.setValueAtTime(0.25, t + 0.54);
+          g.gain.linearRampToValueAtTime(0, t + 0.6);
+        }
+        return (self.share = d.stream);
+      };
+      await $("tab").onclick();
+    });
+    assert(await page.evaluate(() => !!desk.tab && !desk.lesson));
+    // a share that ends too early leaves no button behind that can do nothing
+    await page.evaluate(() => $("teach").onclick());
+    await page.evaluate(() => share.getTracks().forEach((t) => (t.stop(), t.dispatchEvent(new Event("ended")))));
+    await page.waitForFunction(() => $("teach").hidden, null, { timeout: 10000 });
+    assert(await page.evaluate(() => !desk.tab && !desk.lesson && /before there was enough/.test(desk.word)));
+    await page.evaluate(() => $("tab").onclick());
+    await page.waitForFunction(() => !$("teach").hidden, null, { timeout: 10000 });
+    await page.evaluate(() => $("teach").onclick());
+    await page.waitForFunction(() => desk.lesson.length > 700, null, { timeout: 60000 });
+    assert((await page.textContent("#teach")) === "That is enough");
+    await page.evaluate(() => $("teach").onclick());
+    // it lies on the left deck like a file, the share is over, and she plays along
+    await page.waitForFunction(() => desk.lanes && desk.played.some((p) => p[5] > 0.004), null, { timeout: 60000 });
+    const r = await page.evaluate(() => {
+      const near = (hz) => [440, 494, 523, 659].some((f) => Math.abs(1200 * Math.log2(hz / f)) < 60);
+      const sung = [...Array(desk.n).keys()].map((k) => desk.lanes[4 * k]).filter(Boolean);
+      return { right: sung.filter(near).length / sung.length, notes: desk.knots.length / 6, due: desk.n / 60, tape: desk.tape.duration, tab: desk.tab, lesson: desk.lesson, over: share.getTracks().every((t) => t.readyState === "ended") };
+    });
+    assert(r.right > 0.9 && Math.abs(r.notes / r.due - 1) < 0.35 && r.tape > 6 && !r.lesson && !r.tab && r.over, JSON.stringify(r));
+    // from memory she needs it no longer, and it is gone
+    await page.evaluate(() => $("recall").onclick());
+    assert(await page.evaluate(() => desk.kept && !desk.part && !desk.node.buffer && !desk.channels.flat().length));
+  },
   async "it fits a phone"(page) {
     await page.setViewportSize({ width: 360, height: 740 });
     for (const go of ["circle", "game", "lab", "state"]) {
@@ -269,6 +349,8 @@ const tests = {
       }
     }
     // the desk: all of it on one screen, a part at a time, water above, menu below
+    // whoever watched the water until the controls went finds them again at the desk
+    await page.waitForFunction(() => document.body.classList.contains("idle"), null, { timeout: 20000 });
     await page.evaluate(fiddler);
     await page.waitForFunction(() => desk.lanes && !desk.student, null, { timeout: 60000 });
     for (const name of ["Practise", "Memory", "Facets", "Mix"]) {

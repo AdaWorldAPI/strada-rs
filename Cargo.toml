@@ -10,7 +10,7 @@ publish = false
 
 [workspace.dependencies]
 # The instrument. Pinned so that a seed keeps its sound.
-ndarray = { git = "https://github.com/AdaWorldAPI/ndarray", rev = "ad1a38f431f6557815287afe14128bb1cf9b9a3a", default-features = false, features = ["std"] }
+ndarray = { git = "https://github.com/AdaWorldAPI/ndarray", rev = "b4e98a9eb3f8e3ea2b6492f21cf615a47177fd1b", default-features = false, features = ["std"] }
 # The graph. Two crates without dependencies of their own.
 lance-graph-contract = { git = "https://github.com/AdaWorldAPI/lance-graph", rev = "a7fb593e906f53b3f8f64e6b66544a63bd9c587a" }
 causal-edge = { git = "https://github.com/AdaWorldAPI/lance-graph", rev = "a7fb593e906f53b3f8f64e6b66544a63bd9c587a" }

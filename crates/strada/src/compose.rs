@@ -17,7 +17,7 @@ use crate::sid::Clock;
 use crate::tune::{Instrument, Line, SAW, Tune};
 
 /// Ratios of the twelve steps to the tonic.
-const PURE: [f64; 12] = [
+pub const PURE: [f64; 12] = [
     1.0,
     16.0 / 15.0,
     9.0 / 8.0,

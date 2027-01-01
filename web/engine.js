@@ -8,10 +8,14 @@ function engine(binary) {
   return {
     start: (piece, seed, from) => w.start(piece, seed, from),
     now: () => w.now(),
-    // one command: a start, an action with its address, or bytes for the chip
+    // one command: a start, an action with its address, a tape, or bytes for the chip
     obey(c) {
       if (c.start) return w.start(...c.start);
       if (c.act) return w.act(...c.act);
+      if (c.tape) {
+        new Int16Array(w.memory.buffer, w.tape_room(c.tape.length / 2), c.tape.length).set(c.tape);
+        return w.tape_load();
+      }
       for (let i = 0; i < c.tell.length; i += 3) w.tell(c.tell[i], c.tell[i + 1], c.tell[i + 2]);
     },
     render(left, right, at) {
@@ -83,7 +87,15 @@ function workletMain() {
 function lifterMain() {
   let w;
   const of = (Kind, at, length) => new Kind(w.memory.buffer, at, length).slice();
-  onmessage = ({ data: { binary, pcm, at, moments } }) => {
+  onmessage = ({ data: { binary, pcm, at, moments, side } }) => {
+    // the voice she follows, out of one channel
+    if (side) {
+      const to = w.desk(side.length);
+      new Float32Array(w.memory.buffer, to, side.length).set(side);
+      const voice = of(Float32Array, w.voice(), side.length);
+      w.desk(0);
+      return postMessage({ voice }, [voice.buffer]);
+    }
     // the sound around some of the notes, for what only the sound can say
     if (moments) {
       const n = moments.length / 9600,
@@ -129,6 +141,17 @@ function coachMain() {
   };
 }
 
+// Play the low strings and the drum of a piece beforehand: the last act of the circle is
+// more than a phone can bow in real time.
+function rehearsalMain() {
+  onmessage = ({ data: { binary, piece, seed } }) => {
+    const w = new WebAssembly.Instance(new WebAssembly.Module(binary)).exports;
+    const n = w.rehearse(piece, seed);
+    const tape = new Int16Array(w.memory.buffer, w.tape_at(), 2 * n).slice();
+    postMessage(tape, [tape.buffer]);
+  };
+}
+
 function workerMain() {
   let e,
     id = 0;
@@ -148,8 +171,9 @@ function workerMain() {
       postMessage({ id, from, left, right, looks }, [left.buffer, right.buffer]);
     } else if (data.take) {
       // a whole performance again, from its actions
-      const { start, deeds, ms } = data.take;
+      const { start, deeds, ms, tape } = data.take;
       e.start(...start);
+      if (tape) e.obey({ tape });
       const pcm = new Int16Array(96 * ms),
         l = new Float32Array(48),
         r = new Float32Array(48);
@@ -281,6 +305,37 @@ class Sound {
     this.asked = 0;
     this.send({ start: [piece, seed, from], id: this.id });
     this.pump();
+    this.rehearse();
+  }
+  // a tape of those who can play beforehand, kept as long as the piece is the same
+  rehearse() {
+    const key = `${this.piece} ${this.seed}`;
+    if (this.taped?.key !== key) {
+      this.rehearsal?.terminate();
+      this.taped = null;
+      if (this.piece !== PIECE.circle && this.piece !== PIECE.closed) return;
+      this.rehearsal = new Worker(URL.createObjectURL(new Blob([rehearsalMain.toString(), "\nrehearsalMain()"], { type: "text/javascript" })));
+      this.rehearsal.onmessage = ({ data: tape }) => {
+        this.rehearsal.terminate();
+        this.rehearsal = null;
+        this.taped = { key, tape };
+        this.rehearse();
+      };
+      this.rehearsal.postMessage({ binary: this.binary, piece: this.piece, seed: this.seed });
+      this.taped = { key };
+      return;
+    }
+    if (!this.taped.tape) return;
+    // a second of it at a time, so that nobody who plays has to wait
+    const { tape } = this.taped,
+      id = this.id;
+    let at = 0;
+    const next = () => {
+      if (id !== this.id || at >= tape.length) return;
+      this.send({ tape: tape.slice(at, (at += 96000)) });
+      setTimeout(next, 20);
+    };
+    next();
   }
   silence() {
     this.sources?.forEach((s) => s.stop());
@@ -340,7 +395,7 @@ class Sound {
       const end = Math.round((this.looks.at(-1)?.look[0] ?? 1) * 1000);
       const ms = Math.max(1000, Math.min(this.length > 0 ? this.length : 6e5, end) - this.from);
       w.postMessage({ binary: this.binary });
-      w.postMessage({ take: { start: [this.piece, this.seed, this.from], deeds: this.deeds, ms } });
+      w.postMessage({ take: { start: [this.piece, this.seed, this.from], deeds: this.deeds, ms, tape: this.taped?.tape } });
     });
   }
 }

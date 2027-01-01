@@ -5,16 +5,16 @@ writes. The water shows the field they make.
 
 ![Four frames: the old machine, two openings, the circle that stays open, and the game on the water](docs/img/strada.jpg)
 
-`dist/strada.html` is the whole thing in one offline file of 849 KiB: instrument,
+`dist/strada.html` is the whole thing in one offline file of 994 KiB: instrument,
 score, picture and a playable 6502 game. Nothing in it is recorded.
 
 ![A recording on the desk: its line in cyan, Strada's string in gold, the movement of her bow below](docs/img/desk.jpg)
 
 | | |
 |---|---|
-| **The unclosed circle** | Two minutes for three voices. A chip tune finds a bow, two openings answer each other, twelve pure fifths climb and come back a comma too high. |
+| **The unclosed circle** | Two minutes for three voices. A chip tune finds a bow, two openings answer each other, twelve pure fifths climb and come back a comma too high. A violin alone reads the chip's arpeggios and slides as gestures. Then a concerto: a C64 and an orchestra call and answer, play a canon, and walk the circle again together. |
 | **The machine that dreamed it was wood** | Starwake from [C64-rs](https://github.com/AdaWorldAPI/C64-rs), unchanged and playable. One slider leads from its own bitmap and chip to water and violin. |
-| **Your own music** | Any recording through the two openings, left channel left, right channel right, in six waters. Its leading voice is lifted into register writes, and Strada plays along: crossfader, split monitor, practice. Save what she knows, and she plays it later without the recording, softer or with more longing, or plays Starwake in that manner. Or listen to another tab. |
+| **Your own music** | Any recording through the two openings, left channel left, right channel right, in six waters. Its leading voice is lifted into register writes, and Strada plays along: crossfader, split monitor, practice. Save what she knows, and she plays it later without the recording, softer or with more longing, or plays Starwake in that manner. Or share another tab and let her learn from what it plays, held in memory only. One fader can move just the part she plays and leave the rest of the song as it is. |
 | **Long notes** | The laboratory. Walk through the interference, draw the bow by hand, close an opening, scramble the phase, change the wood. |
 | **The comma** | 220 Hz against 223 Hz, on equal strings or an open D against a stopped G, and the tempered control. |
 | **States** | Eleven of lance-graph's 219 named musical states as small pieces, each with its mode, progression and the tone it does not let go. |
@@ -56,10 +56,13 @@ register writes ─┬─► Chip ───────────────�
 | `ear.rs` | the players' cochlea, and what the finger does about it |
 | `stereo.rs` | any music as twelve waves from two openings |
 | `lift.rs` | the leading voice of a recording as pitch, strokes and registers |
+| `part.rs` | the voice she follows, taken out of the recording |
 | `passage.rs` | the notes of a passage, and practising it |
 | `graph.rs`, `helix.rs` | every note as a 512 byte node of lance-graph |
 | `recall.rs`, `performer.rs` | playing from those nodes alone, and carrying a manner to another piece |
 | `qualia.rs`, `compose.rs` | named musical states, and a piece from each |
+| `gesture.rs` | the chip's curves as a bow means them: runs, glides, late vibrato |
+| `finale.rs`, `orchestra.rs` | the concerto; sections, two cellos and a kettledrum that read chips of their own |
 | `improvise.rs` | the violins fill the gaps of the game |
 | `reader.rs` | which home, mode and named states a sound resembles, live |
 | `stage.rs`, `director.rs` | everybody together; every control is a numbered action |

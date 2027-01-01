@@ -3,8 +3,8 @@ const DO = Object.fromEntries(
   ["release", "levels", "body", "touch", "openings", "phase", "spread", "listener", "front", "hand", "handBack", "pluck", "knock", "turn", "sway", "room", "ear", "improvise"].map((n, i) => [n, i]),
 );
 const PIECE = { circle: 0, closed: 1, long: 2, comma: 3, unison: 4, live: 5, strings: 6, stringsClosed: 7, states: 8 };
-const ACTS = [0, 1100, 2200, 3200, 4550, 5500, 6250].map((f) => (f * 312 * 63) / 985.248);
-const ACT_NAMES = ["Remanence", "Contact", "Doppelspalt", "Ascent", "The unclosed circle", "Release"];
+const ACTS = [0, 1100, 2200, 3200, 4550, 5500, 6100, 7300, 10848].map((f) => (f * 312 * 63) / 985.248);
+const ACT_NAMES = ["Remanence", "Contact", "Doppelspalt", "Ascent", "The unclosed circle", "Release", "Lark", "Concerto"];
 const STEPS = [3200, 3310, 3460, 3600, 3730, 3855, 3970, 4080, 4185, 4285, 4380, 4470, 4550].map((f) => (f * 312 * 63) / 985.248);
 // A Dorian, two octaves, for a bow in the hand
 const SCALE = [1, 9 / 8, 6 / 5, 4 / 3, 3 / 2, 5 / 3, 9 / 5].flatMap((r) => [220 * r, 440 * r]).concat(880).sort((a, b) => a - b);
@@ -38,6 +38,7 @@ function enter(next) {
   forget();
   mode = next;
   document.body.dataset.mode = mode;
+  awake(); // what had faded out is there again
   document.body.classList.remove("bare");
   show("title", false);
   show("bar", true);
@@ -118,6 +119,11 @@ async function onDesk(what) {
     await sound.pause((paused = false));
     show("trouble", false);
     desk ??= new Desk(sound);
+    // what she learned from a tab is ready long after the click
+    desk.onready ??= () => {
+      $("name").textContent = desk.name;
+      $("strip").hidden = !!desk.tab;
+    };
     await what(desk);
     enter("music");
     $("name").textContent = desk.name;
@@ -143,11 +149,14 @@ function deskLook() {
 function lesson() {
   const { passes = [], loop, coach, figures } = desk;
   show("lesson", !!desk.lanes && !desk.kept);
+  show("teach", !!desk.tab);
+  $("teach").textContent = desk.lesson ? "That is enough" : "Learn from this";
   show("memory", !!desk.lanes);
   show("recall", !desk.kept);
   show("feelings", !!desk.kept);
   show("fader", !desk.kept);
   show("splitter", !desk.kept);
+  show("onlyBox", !!desk.part && !desk.kept);
   $("practise").textContent = loop ? "Stop the loop" : "Practise these eight seconds";
   const best = Math.min(...passes);
   $("passes").innerHTML = passes.map((d) => `<i style="height:${Math.round(clamp(d / 0.7, 0.05, 1) * 100)}%"${d === best ? ' class="best"' : ""}></i>`).join("");
@@ -401,12 +410,12 @@ function hud(L) {
   const ms = L[0] * 1000;
   if (mode === "circle") {
     const act = ACTS.findLastIndex((a) => a <= ms);
-    $("name").textContent = ACT_NAMES[Math.min(act, 5)];
+    $("name").textContent = ACT_NAMES[Math.min(act, ACT_NAMES.length - 1)];
     [...$("acts").children].forEach((b, i) => {
       b.setAttribute("aria-current", i === act);
       b.style.setProperty("--done", clamp((ms - ACTS[i]) / (ACTS[i + 1] - ACTS[i]), 0, 1));
     });
-    if (sound.length > 0 && ms >= ACTS[6] - 60 && !paused) pause(true);
+    if (sound.length > 0 && ms >= ACTS.at(-1) - 60 && !paused) pause(true);
   }
   if (mode === "game") {
     const { pc, block, length } = world.trace((t / 3000) % 1);
@@ -595,10 +604,16 @@ $("file").onchange = () => {
   $("file").value = "";
 };
 $("tab").onclick = () => onDesk((d) => d.listenIn());
+$("teach").onclick = () => onDesk((d) => d.learnTab());
 $("tab").hidden = !navigator.mediaDevices?.getDisplayMedia;
 $("fade").oninput = () => {
   desk.fade = number("fade") / 100;
   desk.mix();
+};
+$("only").onchange = () => {
+  desk.only = $("only").checked;
+  if (desk.only) desk.split = $("split").checked = false;
+  desk.cue(desk.place());
 };
 $("split").onchange = () => {
   desk.split = $("split").checked;

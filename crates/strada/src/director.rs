@@ -11,7 +11,7 @@ use crate::compose::compose;
 use crate::ear::Listens;
 use crate::qualia::STATES;
 use crate::sid::{Clock, Write};
-use crate::stage::{Body, Hand, Mix, Stage, circle_mix};
+use crate::stage::{Body, Hand, Mix, Stage, circle_lark, circle_mix, circle_parted, circle_pit};
 use crate::tune::{Tune, long_notes, two_tones, unclosed_circle};
 use crate::{FRAME, aperture::Scene};
 
@@ -172,6 +172,17 @@ impl Director {
         Director { stage, piece, held: Held::default(), length }
     }
 
+    /// The milliseconds in which the low strings and the drum of this piece are heard. They
+    /// can be played beforehand, see [`crate::orchestra::Pit::rehearse`].
+    pub fn pit_span(&self) -> core::ops::Range<u64> {
+        if !matches!(self.piece, Piece::Circle | Piece::Closed) {
+            return 0..0;
+        }
+        let span = circle_pit();
+        let ms = |f: u32| (f64::from(f) * 1000.0 * Clock::Pal.frame() as f64 / Clock::Pal.hz()) as u64;
+        ms(span.start)..ms(span.end)
+    }
+
     /// Length in milliseconds; `u64::MAX` for a live piece.
     pub fn length(&self) -> u64 {
         self.length
@@ -278,6 +289,9 @@ impl Director {
             },
             Piece::Live => Mix { bow: [1.0, 0.0, 0.0], chip: [0.0, 0.7, 0.9], scene: wide, ..Mix::CHIP },
         };
+        let circle = matches!(self.piece, Piece::Circle | Piece::Closed);
+        self.stage.lark = circle && circle_lark(frame);
+        self.stage.parted = circle && circle_parted(frame);
         let h = &self.held;
         if let Some([chip, wood, bow]) = h.levels {
             // a performer that the staging keeps silent stays silent

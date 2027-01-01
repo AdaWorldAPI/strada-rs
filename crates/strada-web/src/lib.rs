@@ -46,6 +46,46 @@ pub extern "C" fn start(piece: usize, seed: u32, from_ms: u32) -> i32 {
     length
 }
 
+thread_local! {
+    static TAPE: RefCell<Vec<[i16; 2]>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Play the low strings and the drum of a piece beforehand. Returns how many stereo
+/// samples of two bytes lie at [`tape_at`]; 0 if the piece has none.
+#[unsafe(no_mangle)]
+pub extern "C" fn rehearse(piece: usize, seed: u32) -> usize {
+    let Some(piece) = Piece::at(piece) else { return 0 };
+    let mut director = Director::new(piece, u64::from(seed));
+    let span = director.pit_span();
+    let tape = director.stage.pit().map(|p| p.rehearse(span.start, span.end)).unwrap_or_default();
+    TAPE.replace(tape);
+    TAPE.with_borrow(Vec::len)
+}
+
+/// Address of the tape, or of room for a part of it.
+#[unsafe(no_mangle)]
+pub extern "C" fn tape_at() -> usize {
+    TAPE.with_borrow(|t| t.as_ptr() as usize)
+}
+
+/// Room for `n` stereo samples of a tape. Returns where to put them.
+#[unsafe(no_mangle)]
+pub extern "C" fn tape_room(n: usize) -> usize {
+    TAPE.replace(vec![[0; 2]; n]);
+    tape_at()
+}
+
+/// Hand what was put there to the piece that is playing, part after part.
+#[unsafe(no_mangle)]
+pub extern "C" fn tape_load() {
+    with(|h| {
+        let span = h.director.pit_span();
+        if let Some(pit) = h.director.stage.pit() {
+            TAPE.with_borrow(|t| pit.load(span.start, t));
+        }
+    });
+}
+
 /// Play one millisecond. Returns the address of 48 stereo samples.
 #[unsafe(no_mangle)]
 pub extern "C" fn render() -> usize {
@@ -219,6 +259,17 @@ pub extern "C" fn lift() -> f64 {
             d.rows = graph::rows(&Passage::new(d.track.clone()));
         }
         done
+    })
+}
+
+/// Replace the sound written at [`desk`] by the voice that was followed in it. One
+/// channel at a time, after [`lift`] has finished.
+#[unsafe(no_mangle)]
+pub extern "C" fn voice() -> usize {
+    DESK.with_borrow_mut(|d| {
+        let Desk { pcm, track, .. } = d;
+        strada::part::voice(pcm, &track.sung);
+        pcm.as_ptr() as usize
     })
 }
 
