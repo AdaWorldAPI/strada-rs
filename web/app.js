@@ -257,8 +257,8 @@ function hud(L) {
 
 function pause(on) {
   paused = on;
-  sound.pause(on);
   $("pause").textContent = on ? "Continue" : "Pause";
+  return sound.pause(on); // settles once the clock really stands
 }
 const number = (id) => +$(id).value;
 const WHO = { chip: [1, 0, 0], wood: [0, 1, 0], bow: [0, 0, 1], all: [0.35, 0.35, 0.8] };

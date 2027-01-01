@@ -38,7 +38,7 @@ const tests = {
       await until(1100);
       sound.act(DO.touch, 1.6, 1, -0.02);
       await until(1900);
-      pause(true);
+      await pause(true);
       const sum = async () => {
         const file = await sound.again(() => {});
         const b = new Int16Array((await file.arrayBuffer()).slice(44));
