@@ -60,10 +60,10 @@ impl Piece {
             Piece::Circle => Some(unclosed_circle(Fifths::Pure)),
             Piece::Closed => Some(unclosed_circle(Fifths::Tempered)),
             Piece::Long => Some(long_notes()),
-            Piece::Comma => Some(two_tones(Fifths::Pure, 220.0)),
-            Piece::Unison => Some(two_tones(Fifths::Tempered, 220.0)),
-            Piece::Strings => Some(two_tones(Fifths::Pure, D.open)),
-            Piece::StringsClosed => Some(two_tones(Fifths::Tempered, D.open)),
+            Piece::Comma => Some(two_tones(Fifths::Pure, 220.0, 10)),
+            Piece::Unison => Some(two_tones(Fifths::Tempered, 220.0, 10)),
+            Piece::Strings => Some(two_tones(Fifths::Pure, D.open, 14)),
+            Piece::StringsClosed => Some(two_tones(Fifths::Tempered, D.open, 14)),
             Piece::Live => None,
             Piece::State(k) => Some(compose(STATES.get(usize::from(k))?, seed)),
         }
@@ -77,7 +77,7 @@ pub enum Action {
     Release,
     /// Levels of chip, wood and bow.
     Levels,
-    /// Which body (0 golden, 1 earthy, 2 locked, more: golden with so many resonances) and how much rosin.
+    /// Which body (0 golden, 1 earthy, 2 locked, 3 rooted, more: golden with so many resonances) and how much rosin.
     Body,
     /// Factors on bow force and speed, shift of the contact point.
     Touch,
@@ -167,6 +167,21 @@ impl Director {
         if piece == Piece::Live {
             // the game's third voice goes down to 55 Hz
             stage.hand_over(2, Size::Cello);
+            stage.hand(2).bear = true;
+        }
+        if matches!(piece, Piece::Circle | Piece::Closed) {
+            // the chip's bass lies where a viola has its dark strings
+            stage.hand_over(2, Size::Viola);
+        }
+        if matches!(piece, Piece::Comma | Piece::Unison) {
+            // two long tones side by side show every roughness, and a cello is at home there
+            stage.hand_over(1, Size::Cello);
+            stage.hand_over(2, Size::Cello);
+        }
+        if matches!(piece, Piece::State(_) | Piece::Comma | Piece::Unison | Piece::Strings | Piece::StringsClosed) {
+            // these were liked as they are
+            stage.rebuild(Body::Golden, 1.0);
+            stage.learns = false;
         }
         let length = tune.map_or(u64::MAX, |t| (t.seconds() * 1000.0) as u64);
         Director { stage, piece, held: Held::default(), length }
@@ -215,6 +230,7 @@ impl Director {
                     0 => Body::Golden,
                     1 => Body::Earthy,
                     2 => Body::Locked,
+                    3 => Body::Rooted,
                     n => Body::Few(n),
                 };
                 self.stage.rebuild(body, b.clamp(0.0, 3.0));
@@ -277,7 +293,9 @@ impl Director {
                 ..Mix::CHIP
             },
             Piece::Comma | Piece::Unison | Piece::Strings | Piece::StringsClosed => {
-                Mix { chip: [0.5; 3], bow: [0.0, 1.0, 1.0], room: 0.8, world: 1.0, ..Mix::CHIP }
+                // cellos are louder
+                let bow = if matches!(self.piece, Piece::Comma | Piece::Unison) { 0.65 } else { 1.0 };
+                Mix { chip: [0.15; 3], bow: [0.0, bow, bow], room: 0.8, world: 1.0, ..Mix::CHIP }
             }
             Piece::State(_) => Mix {
                 chip: [0.0; 3],
@@ -315,6 +333,15 @@ impl Director {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_states_keep_their_violins_also_after_a_jump() {
+        let mut d = Director::new(Piece::State(0), 7);
+        d.jump(3_000);
+        assert!(d.stage.body() == Body::Golden && !d.stage.learns);
+        let d = Director::new(Piece::Circle, 7);
+        assert!(d.stage.body() == Body::Rooted && d.stage.learns);
+    }
 
     type Deed = (u64, usize, [f64; 3]);
 

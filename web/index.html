@@ -83,17 +83,20 @@ option { background: var(--night); }
   #desk { gap: 6px; padding: 8px 12px; }
   #monitor { height: clamp(96px, 20vh, 170px); }
   #how { flex-basis: 100%; order: 1; font-size: 13px; min-height: 2.5em; }
-  #tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
-  #tabs button { padding: 6px 2px; font-size: 15px; }
+  #tabs { display: grid; grid-template-columns: repeat(5, auto); gap: 4px; }
+  #tabs button { padding: 6px 2px; font-size: 14px; }
   #facetsBox, #bar[data-tab=facets] #how { display: none; }
   #bar[data-tab=facets] #monitor { height: 110px; }
   #lesson { min-height: 96px; align-content: start; }
   #feelings { gap: 0 14px; }
   #feelings .fader { flex: 1 1 40%; flex-direction: column; align-items: start; gap: 0; font-size: 14px; }
   body[data-mode=music] #hears { display: none; }
+  #sections { flex-wrap: nowrap; overflow-x: auto; max-width: 100%; }
+  #sections button { white-space: nowrap; }
+  #stands { font-size: 12.5px; }
   #onlyBox, #splitter { font-size: 12.5px; gap: 3px; }
   #bar[data-tab=mix] [data-in]:not([data-in=mix]), #bar[data-tab=practise] [data-in]:not([data-in=practise]),
-  #bar[data-tab=memory] [data-in]:not([data-in=memory]), #bar[data-tab=facets] [data-in]:not([data-in=facets]) { display: none; }
+  #bar[data-tab=keys] [data-in]:not([data-in=keys]), #bar[data-tab=memory] [data-in]:not([data-in=memory]), #bar[data-tab=facets] [data-in]:not([data-in=facets]) { display: none; }
   nav #menu { display: block; margin-inline-start: auto; }
   nav:not(.open) > :not(#pause, #menu) { display: none; }
   #bar:has(nav.open) #desk { display: none; }
@@ -130,10 +133,12 @@ option { background: var(--night); }
       <button type="button" data-tab="mix">Mix</button>
       <button type="button" data-tab="practise">Practise</button>
       <button type="button" data-tab="memory">Memory</button>
+      <button type="button" data-tab="keys">Keys</button>
       <button type="button" data-tab="facets">Facets</button>
     </div>
     <div id="lesson" class="row" data-in="practise" hidden>
-      <button type="button" id="practise">Practise these eight seconds</button>
+      <button type="button" id="practise">Practise 8 seconds</button>
+      <button type="button" id="all">Practise it all</button>
       <span id="passes" aria-hidden="true"></span><span id="progress" aria-live="polite"></span>
       <label class="row"><input id="before" type="checkbox"> As before practice</label>
       <span id="figuresBox" class="row push" hidden>Figures that return <span id="figures" class="row"></span></span>
@@ -150,8 +155,13 @@ option { background: var(--night); }
     <div id="memory" class="row" data-in="memory" hidden>
       <button type="button" id="recall">Close the recording, play from memory</button>
       <button type="button" id="save">Save what she knows</button>
+      <button type="button" id="keep" hidden>Keep it in lance-graph</button>
       <button type="button" id="carry">Starwake in this manner</button>
       <label class="row push" id="facetsBox"><input id="showFacets" type="checkbox"> The note's facets</label>
+    </div>
+    <div id="harmony" class="row" data-in="keys" hidden>
+      <span id="sections" class="row"></span>
+      <span id="stands"></span>
     </div>
     <canvas id="facets" data-in="facets" hidden aria-label="The thirty facets of the sounding note, twelve bytes each"></canvas>
     <div id="decks" class="row" data-in="mix">
@@ -163,6 +173,7 @@ option { background: var(--night); }
         <label class="row"><input type="radio" name="deck" value="wood"> Wood</label>
         <label class="row"><input type="radio" name="deck" value="chip"> Chip</label>
       </span>
+      <label class="row" id="songsBox" hidden>Songs she knows <select id="songs"></select></label>
       <button type="button" id="teach" class="push" hidden>Learn from this</button>
       <button type="button" id="tab" class="push">Listen to a tab</button>
     </div>
@@ -250,7 +261,8 @@ option { background: var(--night); }
     </fieldset>
     <fieldset><legend>Wood and room</legend>
       <div class="pick">
-        <label><input type="radio" name="body" value="0" checked> Golden, 131 resonances</label>
+        <label><input type="radio" name="body" value="3" checked> Golden on earthy ground</label>
+        <label><input type="radio" name="body" value="0"> Golden, 131 resonances</label>
         <label><input type="radio" name="body" value="60"> 60</label>
         <label><input type="radio" name="body" value="30"> 30</label>
         <label><input type="radio" name="body" value="12"> 12, a pupil's violin</label>

@@ -14,6 +14,7 @@ fn main() -> std::io::Result<()> {
         let mut s = Stage::new(Clock::Pal, 7);
         s.target = Mix { chip: [0.0; 3], bow: [1.0, 0.8, 0.7], room: 0.8, ..Mix::CHIP };
         s.hand_over(2, strada::bow::Size::Cello);
+        s.hand(2).bear = std::env::var("BIRD").is_err();
         s.improvise(on, state);
         for &[cycle, reg, value] in n.as_chunks::<3>().0 {
             s.write(Write { cycle: cycle as u64, reg: reg as u8, value: value as u8 });

@@ -4,7 +4,7 @@
 //! is left of a note is its place, six heights, twelve loudnesses, a vibrato and what
 //! practice added. That is enough to play it, and to play it differently.
 
-use crate::graph::{between, check, kept, moved, span};
+use crate::graph::{check, kept, moved, span};
 use crate::lift::{Sung, Track};
 use core::f64::consts::{PI, TAU};
 use lance_graph_contract::canonical_node::NodeRow;
@@ -59,7 +59,7 @@ pub fn recall(rows: &[NodeRow], f: &Feeling) -> Result<(Track, Vec<NodeRow>), &'
         let last = i + 1 == notes.len();
         let stretch = 1.0 + 0.35 * f.longing * long + if last { 1.6 * f.linger } else { 0.0 };
         let n = (length * stretch).round() as usize;
-        let leap = k.line[0] - height;
+        let leap = k.line.at(0.0, k.looks) - height;
         let start = sung.len();
         let mut turn = k.vibrato.map_or(0.0, |v| v[2]);
         for t in 0..n {
@@ -73,7 +73,7 @@ pub fn recall(rows: &[NodeRow], f: &Feeling) -> Result<(Track, Vec<NodeRow>), &'
             if f.longing > 0.0 && leap > 2.5 {
                 cents -= 130.0 * f.longing * (-ms / 45.0).exp();
             }
-            let mut level = between(&k.level, u) + k.memory[1] - 9.0 * f.soft;
+            let mut level = k.level.at(u, k.looks) + k.memory[1] - 9.0 * f.soft;
             if k.stroke {
                 level -= 9.0 * f.hesitant * (-ms / 90.0).exp();
             }
@@ -82,9 +82,9 @@ pub fn recall(rows: &[NodeRow], f: &Feeling) -> Result<(Track, Vec<NodeRow>), &'
                 level -= 16.0 * f.linger * ((u - 0.35) / 0.65).max(0.0);
             }
             sung.push(Sung {
-                hz: (440.0 * 2f64.powf((between(&k.line, u) + cents / 100.0 - 69.0) / 12.0)) as f32,
+                hz: (440.0 * 2f64.powf((k.line.at(u, k.looks) + cents / 100.0 - 69.0) / 12.0)) as f32,
                 level: level as f32,
-                bright: between(&k.bright, u) as f32,
+                bright: k.bright.at(u, k.looks) as f32,
                 clear: 1.0,
                 stroke: k.stroke && t == 0,
             });
@@ -98,7 +98,7 @@ pub fn recall(rows: &[NodeRow], f: &Feeling) -> Result<(Track, Vec<NodeRow>), &'
             sung[start - early].stroke = true;
         }
         out.push(moved(row, [start, sung.len()]));
-        (end, height, was) = (*to, k.line[5], length);
+        (end, height, was) = (*to, k.line.at(1.0, k.looks), length);
     }
     Ok((Track { sung, picture: Vec::new() }, out))
 }

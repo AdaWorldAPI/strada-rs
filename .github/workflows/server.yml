@@ -1,0 +1,38 @@
+name: server
+on:
+  push:
+    paths: ["server/**", "Dockerfile", "web/kept.cjs", ".github/workflows/server.yml"]
+permissions:
+  contents: read
+jobs:
+  kept:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: strada-rs }
+      # lance-graph's storage looks for ndarray beside itself; the same revisions as in the Dockerfile
+      - run: |
+          for r in lance-graph ndarray; do
+            git init -q $r
+            rev=$(grep -oE "AdaWorldAPI/$r [0-9a-f]{40}" strada-rs/Dockerfile | cut -d' ' -f2)
+            git -C $r fetch -q --depth 1 https://github.com/AdaWorldAPI/$r $rev
+            git -C $r checkout -q FETCH_HEAD
+          done
+      - run: sudo apt-get install -y -q protobuf-compiler
+      - uses: actions/cache@v4
+        with:
+          path: strada-rs/server/target
+          key: server-${{ hashFiles('strada-rs/server/Cargo.toml', 'strada-rs/Dockerfile') }}
+      - run: cargo test
+        working-directory: strada-rs/server
+      - run: cargo build
+        working-directory: strada-rs/server
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: |
+          pipx install --quiet uv && uv venv -q && uv pip install -q py65==1.2.0
+          .venv/bin/python web/build.py
+          npm install --no-save playwright@1.63.0 && npx playwright install --with-deps chromium
+          node web/kept.cjs server/target/debug/strada-server
+        working-directory: strada-rs

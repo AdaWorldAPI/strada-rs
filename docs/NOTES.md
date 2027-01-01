@@ -47,6 +47,58 @@ the hair and the string's losses do is the difference between the last two rows.
 The body is linear. Crossfading the two outputs is therefore the same as crossfading
 the two forces at the bridge, except that the bowed string also feels the body move.
 
+## The edge of a standing wave
+
+Everything here was asked for by ear and then measured.
+
+**More hair did not help.** With the hair rougher and its rubbing three times as loud,
+noise above 3 kHz rose by 9 dB and the overtones did not change at all. Twice as tight a
+hair, tried inside ndarray: over eight players −1.4 ± 1.5 points of notes that slip once a
+period, three times −3.8 ± 1.3. A first try with one player had promised 26 points; that
+was chance. A rosin that holds a quarter harder: −6.4 ± 1.9. None of this was kept.
+
+**Where the wave locks** (`cargo run --release --example edge`, force against what ndarray
+calls flowing). A tone repeats itself best just above the lightest bow that still holds
+the string, 3 to 4 dB better than with the force used until now, and worst when pressed.
+So the hand eases off while the string slips once a period and presses again when it
+breaks loose twice. It remembers this per semitone, for up and down bow apart, and stays
+18 % above the place where it broke. The bow weighs 10 % more at the frog and less at the
+tip, a guess. What it gains in a real line, four players, misses against the period four
+turns later (`--example settle`):
+
+| | pressed | learnt |
+|---|---|---|
+| lark, first violin | −19.2 ± 0.1 dB | −21.0 ± 0.1 dB |
+| its weakest tenth | −13.8 ± 0.2 dB | −16.2 ± 0.2 dB |
+| canon, third player | −21.3 ± 0.2 dB | −22.2 ± 0.2 dB |
+| once a period, a state | 99 ± 0 % | 92 ± 3 % |
+
+The last row is the price: it strays over the edge now and then. The states were liked as
+they were, so there the old hand and the golden violin stay. The solo draws its bow faster
+than before, as in the states, and came to −21.6 dB with 95 %.
+
+**Two long tones** show every roughness. With the new body and the learning hand the lower
+string of "The comma" slipped twice a period in 33 % of the moments, before in 12 %, and
+there was 5 dB more noise between 2 and 5 kHz. Two cellos play it now, at home at 220 Hz,
+with a slower bow: 96 % once a period. The chip beside them is at 0.15 instead of 0.5.
+
+**A bear that played like a hummingbird.** The game gives its bass four notes a second,
+200 ms each, and a cello turned its bow for every one. Below 75 Hz its string needs longer
+than that to fall into its swing, with any force. Now four notes go on one long bow that
+stays on the string through the gaps, light and far from the bridge: 68 % of the moments
+once a period over several tries, where it was 36. The lowest tones are still rough.
+
+**The body.** Once the string is locked its overtones are given; what is heard of them is
+up to the wood. ndarray's golden violin on earthy ground, with the low resonances made
+broad (one at 533 Hz made a single C roar by 8 dB), a hill an octave wide around 2.7 kHz,
+and a third more air through the openings. Against the golden one the overtones from the
+fourth on are 2 to 4 dB stronger on three of four strings, and a scale of 31 semitones is
+as even (3.8 against 4.0 dB).
+
+**A viola** plays the third part of the circle. Its box is too small for its tuning, a
+fourth deeper than a violin's under strings a fifth deeper, and it has a broad hill near
+1 kHz. Made by rule, not fitted to an instrument.
+
 ## Two openings
 
 **What the engine knows.** The air in ndarray's violin is one signal. The far ear
@@ -323,6 +375,86 @@ than plain cents was not tested. Cents would be shorter.
 
 Rows are written and read in memory and as a file. Nothing goes through lance-graph's
 `persist_cycle` yet, and no lane uses Codec9.
+
+## What the arm knows
+
+The hand's memory of how little force holds a tone goes from pass to pass of practice,
+into the rows (four bytes behind the corrections of a note) and back, and stays for the
+next recording. It was hoped to make her better. On two old recordings it does not: mean
+over eight players of the distance from the recording, in percent, fresh and with memory
+40.6 and 41.0, 26.8 and 27.6, and of the next passage 47.0 and 46.8. A tone also repeats
+itself 0.2 to 0.4 dB less exactly. So it has to prove itself: she keeps it only from the
+pass that came closest, and where it makes a new passage worse she begins without it.
+Keeping slow and fast strokes apart was tried and made held tones slip 1.28 times a period.
+
+## Songs that are kept
+
+`server/` serves the page and keeps songs for whoever has the key, in lance-graph's own
+cycle store: a note is a row of 512 bytes, a song is an owner, saving it is one cycle and
+so one version. `web/kept.cjs` learns a song, keeps it, ends the server, starts it again
+and plays the song from memory. Only rows are kept, never the sound of a recording. The
+server is not part of the workspace, because lance-graph's storage needs lance-graph and
+ndarray checked out beside this repository, and about seven minutes here to compile.
+
+## A swelling tone is not a row of strokes
+
+A violinist's vibrato swells and fades six or seven times a second, and every swell was
+taken for a new stroke: a made-up tone of 3 s with 8 dB of it had twenty. Looks are 10 ms
+apart and each hears 64 ms, so a slow swell and a bite look the same there. Where the
+pitch stays, the voice itself is now looked at every millisecond: a stroke rises by more
+than 5 dB within 10 ms and stays up for another 20, a vibrato of 16 dB reaches 3.3. The
+same look finds strokes so quick that the looks show no valley between them. On two old
+recordings there are now 6 and 72 strokes where there were 7 and 80; nobody has counted
+the true ones.
+
+Tritones as votes for a key were tried, as a pair of fixed tones that only one key of each
+mode has. Home and mode were right 16 times of 22 instead of 15, but 70 % of the time
+instead of 72. Not kept.
+
+## Motion and not slices
+
+A note's pitch was six means and its loudness twelve. Now both are motion, as in myth,
+where a movement is predicted from place and speed and only what the prediction misses
+costs something: a few places with a value and a speed, a cubic between them, and the
+places where it would miss most. Mean error over the 98 longer notes of two old
+recordings, before packing into the row:
+
+| | bytes | pitch, all and typical note | bytes | loudness |
+|---|---|---|---|---|
+| means of equal parts | 12 | 69 and 4.3 cents | 12 | 1.09 and 0.71 dB |
+| three, four places evenly | 10 | 49 and 3.6 | 10 | 1.04 and 0.53 |
+| the same where they are needed | 10 | 6.7 and 2.2 | 10 | 0.88 and 0.42 |
+
+What a speed is written in matters as much. With sign, exponent and mantissa apart, the
+idea of CodecBF16 in one byte, nothing is lost against two bytes of BF16. Tanh, the way
+of Codec9 and Fisher's z, does as well for loudness and makes the pitch five times worse,
+because a slide is a thousand times faster than an intonation. Base17 and Helix keep one
+place on a template and were not tried for a line; the octave and the halftone were in
+the sixteen bits of a pitch already.
+
+Played from memory, rows against the line that was heard, the second recording: 95 % of
+the looks within 8.2 cents instead of 70.7, loudness 0.85 dB instead of 1.08. Part of
+that is a mistake the means had too: one wild look at the end of a note was taken for a
+vibrato of a semitone. Her own line and loudness are still means, and so is brightness.
+
+## The way through the keys
+
+`harmony.rs` hears the whole recording and then reads every second from both sides. The
+sections are the likeliest path through 72 pairs of home and mode, where each change has a
+price. Each note's row says which section it belongs to, its key, the states it resembles
+and the bass under it, in bytes that were empty before.
+
+Eleven states' pieces, by chip and by bow, all with home on D, home and mode right:
+
+| | while it sounds | all heard |
+|---|---|---|
+| seed 7 | 10 of 22 | 15 of 22 |
+| seed 21 | 10 of 22 | 16 of 22 |
+
+By chance it would be less than one. It finds 28 sections where there are 22, and 73 % of
+the time the right one. On made-up chords a change of key is found within three seconds.
+The bass is not the chord: a chord that does not stand on its root is not recognised.
+Tried on pieces from here and on made-up chords, not checked against a real score.
 
 ## From memory
 

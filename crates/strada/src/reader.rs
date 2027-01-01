@@ -275,6 +275,38 @@ pub struct Reading {
     pub near: [(u8, f64); NEAR],
 }
 
+/// What was heard, added up: tones, those in the bass, and the steps that melody and bass
+/// took from one tone to another. Sums of it are sums of what was heard.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Heap {
+    tones: Tones,
+    low: Tones,
+    steps: [Steps; 2],
+    heard: f64,
+}
+
+impl Heap {
+    fn numbers(&self) -> impl Iterator<Item = &f64> {
+        let steps = self.steps.as_flattened().as_flattened();
+        self.tones.iter().chain(&self.low).chain(steps).chain(core::iter::once(&self.heard))
+    }
+
+    fn numbers_mut(&mut self) -> impl Iterator<Item = &mut f64> {
+        let steps = self.steps.as_flattened_mut().as_flattened_mut();
+        self.tones.iter_mut().chain(&mut self.low).chain(steps).chain(core::iter::once(&mut self.heard))
+    }
+
+    /// Let it fade to this share.
+    pub(crate) fn fade(&mut self, keep: f64) {
+        self.numbers_mut().for_each(|v| *v *= keep);
+    }
+
+    /// Add so much of another.
+    pub(crate) fn add(&mut self, other: &Heap, share: f64) {
+        self.numbers_mut().zip(other.numbers()).for_each(|(a, b)| *a += share * b);
+    }
+}
+
 /// An ear that compares.
 pub struct Reader {
     cos: Lanes,
@@ -282,12 +314,11 @@ pub struct Reader {
     push: Lanes,
     re: Lanes,
     im: Lanes,
-    tones: Tones,
-    low: Tones,
-    steps: [Steps; 2],
+    heap: Heap,
     /// Melody and bass: the tone, how long it has stood, and the last one that stood.
     lead: [(usize, u32, Option<usize>); 2],
-    heard: f64,
+    /// The same two in the last 10 ms, as semitones above C3.
+    voices: [Option<usize>; 2],
 }
 
 impl Default for Reader {
@@ -308,11 +339,9 @@ impl Default for Reader {
             push: fill(&|r, _| 1.0 - r),
             re: zero,
             im: zero,
-            tones: [0.0; 12],
-            low: [0.0; 12],
-            steps: [[[0.0; 12]; 12]; 2],
+            heap: Heap::default(),
             lead: [(0, 0, None); 2],
-            heard: 0.0,
+            voices: [None; 2],
         }
     }
 }
@@ -330,12 +359,8 @@ impl Reader {
             (self.re[b], self.im[b]) = (re.to_array(), im.to_array());
         }
         let keep = (-0.01 / FADE).exp();
-        self.tones
-            .iter_mut()
-            .chain(&mut self.low)
-            .chain(self.steps.as_flattened_mut().as_flattened_mut())
-            .for_each(|v| *v *= keep);
-        self.heard *= keep;
+        self.heap.fade(keep);
+        self.voices = [None; 2];
         let loud: [f64; BANK] = core::array::from_fn(|i| self.re[i / 8][i % 8].hypot(self.im[i / 8][i % 8]));
         let most = loud.iter().copied().fold(0.0, f64::max);
         if most < 1e-4 {
@@ -353,16 +378,17 @@ impl Reader {
             if peak { ((loud[i] - owed) / most).max(0.0) } else { 0.0 }
         });
         for (i, o) in own.iter().enumerate().filter(|o| *o.1 > 0.1) {
-            self.tones[i % 12] += o.sqrt();
-            self.heard += 1.0;
+            self.heap.tones[i % 12] += o.sqrt();
+            self.heap.heard += 1.0;
         }
         // the leading voice is the highest tone, the bass the lowest
         let top = own.iter().rposition(|o| *o > 0.3).filter(|i| *i >= HIGH);
         let low = own.iter().position(|o| *o > 0.15).filter(|i| *i < LOW);
         if let Some(i) = low {
-            self.low[i % 12] += 1.0;
+            self.heap.low[i % 12] += 1.0;
         }
-        for ((tone, lead), steps) in [top, low].iter().zip(&mut self.lead).zip(&mut self.steps) {
+        self.voices = [top, low];
+        for ((tone, lead), steps) in [top, low].iter().zip(&mut self.lead).zip(&mut self.heap.steps) {
             let Some(tone) = tone.map(|t| t % 12) else { continue };
             (lead.0, lead.1) = if tone == lead.0 { (tone, lead.1 + 1) } else { (tone, 1) };
             // a tone that stood for 80 ms was meant
@@ -377,6 +403,60 @@ impl Reader {
 
     /// What it resembles, once there was something to hear.
     pub fn now(&self) -> Option<Reading> {
+        self.heap.reading()
+    }
+
+    /// What was heard, fading.
+    pub(crate) fn heap(&self) -> &Heap {
+        &self.heap
+    }
+
+    /// The bass, a step above C, if one has stood for 80 ms well below the leading voice.
+    pub(crate) fn bass(&self) -> Option<usize> {
+        let [top, low] = self.voices;
+        let low = low.filter(|l| top.is_some_and(|t| t >= l + 5))?;
+        (self.lead[1].0 == low % 12 && self.lead[1].1 >= 8).then_some(low % 12)
+    }
+
+    /// The same as numbers: whether there is anything, home, mode, how sure, and the
+    /// states by their number in the archive.
+    pub fn read(&self, out: &mut [f32; LOOK]) {
+        *out = [0.0; LOOK];
+        if let Some(r) = self.now() {
+            out[..4].copy_from_slice(&[1.0, r.home as f32, r.mode as f32, r.sure as f32]);
+            out[4..].iter_mut().zip(r.near).for_each(|(o, n)| *o = f32::from(n.0));
+        }
+    }
+}
+
+/// Every pair of home and mode: how well it fits.
+pub(crate) type Keys = [[f64; MODES.len()]; 12];
+
+impl Heap {
+    /// What it resembles.
+    pub(crate) fn reading(&self) -> Option<Reading> {
+        self.at(None)
+    }
+
+    /// How well every pair of home and mode fits.
+    pub(crate) fn keys(&self) -> Option<Keys> {
+        if self.heard < 1.0 {
+            return None;
+        }
+        let (tones, low) = (unit(self.tones), unit(self.low));
+        let mut keys = [[f64::MIN; MODES.len()]; 12];
+        for shape in SHAPES.iter() {
+            let Some(mode) = shape.mode else { continue };
+            for (home, keys) in keys.iter_mut().enumerate() {
+                let tone = (0..12).map(|i| shape.tones[i] * tones[(home + i) % 12]).sum::<f64>();
+                keys[mode] = keys[mode].max(tone + 0.3 * low[home]);
+            }
+        }
+        Some(keys)
+    }
+
+    /// What it resembles, at the home and in the mode that are given or else found.
+    pub(crate) fn at(&self, given: Option<(usize, usize)>) -> Option<Reading> {
         if self.heard < 1.0 {
             return None;
         }
@@ -385,11 +465,12 @@ impl Reader {
         let walked = [size(&self.steps[0]), size(&self.steps[1])];
         // best of every state, and of every pair of home and mode
         let mut best: Vec<(f64, usize, &Shape)> = Vec::new();
-        let mut keys = [[f64::MIN; 6]; 12];
+        let keys = self.keys()?;
         for shape in SHAPES.iter() {
             let asked = [&shape.steps, &shape.bass];
             let mut top = (f64::MIN, 0);
-            for home in 0..12 {
+            let homes = given.map_or(0..12, |g| g.0..g.0 + 1);
+            for home in homes {
                 let tone = (0..12).map(|i| shape.tones[i] * tones[(home + i) % 12]).sum::<f64>();
                 // a bass stands on home more often than elsewhere
                 let key = tone + 0.3 * low[home];
@@ -403,10 +484,6 @@ impl Reader {
                         fit += 0.3 * met / both;
                     }
                 }
-                if let Some(mode) = shape.mode {
-                    let k = &mut keys[home][mode];
-                    *k = k.max(key);
-                }
                 if fit > top.0 {
                     top = (fit, home);
                 }
@@ -414,7 +491,10 @@ impl Reader {
             best.push((top.0, top.1, shape));
         }
         let all = || (0..72).map(|k| (keys[k / 6][k % 6], k / 6, k % 6));
-        let (fit, home, mode) = all().max_by(|a, b| a.0.total_cmp(&b.0))?;
+        let (fit, home, mode) = match given {
+            Some((home, mode)) => (keys[home][mode], home, mode),
+            None => all().max_by(|a, b| a.0.total_cmp(&b.0))?,
+        };
         let next = all().filter(|k| (k.1, k.2) != (home, mode)).map(|k| k.0).fold(f64::MIN, f64::max);
         // of the states only those at this home
         best.sort_by(|a, b| b.0.total_cmp(&a.0));
@@ -428,16 +508,6 @@ impl Reader {
             }
         }
         Some(Reading { home, mode, sure: (10.0 * (fit - next)).clamp(0.0, 1.0), near })
-    }
-
-    /// The same as numbers: whether there is anything, home, mode, how sure, and the
-    /// states by their number in the archive.
-    pub fn read(&self, out: &mut [f32; LOOK]) {
-        *out = [0.0; LOOK];
-        if let Some(r) = self.now() {
-            out[..4].copy_from_slice(&[1.0, r.home as f32, r.mode as f32, r.sure as f32]);
-            out[4..].iter_mut().zip(r.near).for_each(|(o, n)| *o = f32::from(n.0));
-        }
     }
 }
 

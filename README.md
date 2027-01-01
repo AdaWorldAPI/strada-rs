@@ -5,7 +5,7 @@ writes. The water shows the field they make.
 
 ![Four frames: the old machine, two openings, the circle that stays open, and the game on the water](docs/img/strada.jpg)
 
-`dist/strada.html` is the whole thing in one offline file of 994 KiB: instrument,
+`dist/strada.html` is the whole thing in one offline file of 1 MiB: instrument,
 score, picture and a playable 6502 game. Nothing in it is recorded.
 
 ![A recording on the desk: its line in cyan, Strada's string in gold, the movement of her bow below](docs/img/desk.jpg)
@@ -36,6 +36,12 @@ ndarray and C64-rs are fetched at pinned revisions and called, not copied.
 
 `Dockerfile` builds the page and serves it as one static file.
 
+The page needs no server. `server/` serves it and can keep songs she has learnt, as rows in
+lance-graph: `STRADA_KEEP` is a folder that outlives the process, on Railway the volume,
+and `STRADA_KEY` the key that whoever lists, opens or saves songs has to know. Without a
+key nobody can. It needs lance-graph and ndarray checked out beside this repository; the
+`Dockerfile` does that.
+
 ## How it hangs together
 
 ```text
@@ -56,6 +62,8 @@ register writes ─┬─► Chip ───────────────�
 | `ear.rs` | the players' cochlea, and what the finger does about it |
 | `stereo.rs` | any music as twelve waves from two openings |
 | `lift.rs` | the leading voice of a recording as pitch, strokes and registers |
+| `curve.rs` | a line as motion: a few places with their speeds |
+| `harmony.rs` | the way through the keys, when all of it has been heard |
 | `part.rs` | the voice she follows, taken out of the recording |
 | `passage.rs` | the notes of a passage, and practising it |
 | `graph.rs`, `helix.rs` | every note as a 512 byte node of lance-graph |

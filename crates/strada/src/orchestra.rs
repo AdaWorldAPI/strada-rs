@@ -201,7 +201,7 @@ const TAPE: f64 = 4096.0;
 impl Pit {
     /// Two cellos and a drum with these writes on their stands.
     pub fn new(clock: Clock, writes: Vec<Write>, seed: u64) -> Self {
-        let whole = ViolinPreset::cello();
+        let whole = crate::stage::rooted(ViolinPreset::cello());
         let air = Air::of(&whole);
         let preset = ViolinPreset { f_holes: 0.0, open_strings: 0.0, room: 0.0, ..whole.with_rosin(0.82) };
         let stand = |v: usize, place: f64| {

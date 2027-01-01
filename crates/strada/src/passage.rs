@@ -11,7 +11,7 @@
 //! only this passage; whether it helps is decided by a take with another seed.
 
 use crate::aperture::{Air, Sympathy};
-use crate::bow::{AHEAD, Bowing, Touch};
+use crate::bow::{AHEAD, Bowing, Muscle, Touch};
 use crate::ear::Ear;
 use crate::graph;
 use crate::lift::{HOP, LEAD, Sung, Track};
@@ -60,6 +60,8 @@ pub struct Passage {
     pub track: Track,
     /// Its notes.
     pub knots: Vec<Knot>,
+    /// What her bow arm knows of this violin when she begins to play.
+    pub hand: [u8; Muscle::BYTES],
 }
 
 /// What she played, heard by herself, and how the bow went.
@@ -71,6 +73,8 @@ pub struct Take {
     pub track: Track,
     /// The bow every 10 ms.
     pub bow: Vec<BowFrame>,
+    /// What her bow arm knows when she has played it.
+    pub hand: [u8; Muscle::BYTES],
 }
 
 /// Notes that have to agree before two figures are called the same.
@@ -124,7 +128,7 @@ impl Passage {
         for (k, s) in knots.iter_mut().zip(same) {
             k.same = s;
         }
-        Passage { track, knots }
+        Passage { track, knots, hand: [0; Muscle::BYTES] }
     }
 
     /// The notes of a stretch of looks, as a passage of its own.
@@ -176,6 +180,7 @@ impl Passage {
         let writes = self.tune(Clock::Pal);
         let mut next = writes.iter().peekable();
         let (mut hand, mut ear) = (Bowing::new(Clock::Pal, 0, seed), Ear::default());
+        hand.recall(&self.hand);
         let mut violin = Violin::new(&Body::default().preset(1.0), seed + 10);
         let (mut air, mut strings) = (Air::default(), Sympathy::default());
         let (mut regs, touch) = (Registers::default(), Touch::default());
@@ -203,7 +208,7 @@ impl Passage {
         }
         sound.drain(..LEAD as usize * FRAME);
         let track = Track::of(&sound);
-        Take { sound, track, bow }
+        Take { sound, track, bow, hand: hand.knows().to_bytes() }
     }
 
     /// Compare a take with the recording. Returns the mean distance over all looks
@@ -283,7 +288,10 @@ impl Passage {
     /// The same, and what was wrong at each note.
     fn lesson(&mut self, seed: u64, hand_on: bool) -> (f32, Vec<Memory>) {
         const STEP: f32 = 0.5;
-        let (distance, notes) = self.compare(&self.play(seed).track);
+        let take = self.play(seed);
+        let (distance, notes) = self.compare(&take.track);
+        // the arm keeps what it felt
+        self.hand = take.hand;
         for (k, (wrong, off)) in self.knots.iter_mut().zip(&notes) {
             k.off = *off;
             let m = &mut k.memory;
@@ -344,8 +352,17 @@ fn mark(off: f32) -> u8 {
 
 impl Coach {
     /// Judge the plain hand first.
-    pub fn new(passage: Passage) -> Self {
-        let (distance, take, off) = Self::judge(&passage);
+    pub fn new(mut passage: Passage) -> Self {
+        let (mut distance, mut take, mut off) = Self::judge(&passage);
+        if passage.hand.iter().any(|b| *b > 0) {
+            // what the arm knows from elsewhere has to prove itself here
+            let plain = Passage { hand: [0; Muscle::BYTES], ..passage.clone() };
+            let other = Self::judge(&plain);
+            if other.0 <= distance {
+                (distance, take, off) = other;
+                passage = plain;
+            }
+        }
         let edge = |k: &Knot, what: u8| {
             let unknown = CausalEdge64::pack_v2(
                 k.midi.round() as u8,
@@ -416,6 +433,7 @@ impl Coach {
         for (i, row) in rows.iter_mut().skip(1).enumerate() {
             graph::played(row, &self.best.knots[i], &self.take);
             graph::learned(row, &self.best.knots[i], &self.why[i], &self.passes[i]);
+            graph::feels(row, &self.best.hand);
         }
         rows
     }

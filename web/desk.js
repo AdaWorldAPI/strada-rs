@@ -28,6 +28,18 @@ class Desk {
     this.played = []; // [look, Hz meant, speed, force, contact, loudness, Hz heard]
     setInterval(() => this.round(), 400); // also while nobody looks and nothing is drawn
     this.w = new WebAssembly.Instance(new WebAssembly.Module(sound.binary)).exports;
+    // What her bow arm knows of the violin: for every tone how little force holds it, up
+    // and down, as far as practice has proved it. It belongs to the arm and not to a piece, so it stays for the next one.
+    this.hand = new Uint8Array(this.w.hand_len());
+  }
+  feels(hand) {
+    hand.forEach((b, i) => b && (this.hand[i] = b));
+  }
+  // rows where the instrument can read them
+  lay(rows) {
+    const w = this.w,
+      to = w.keep(rows.length / 512);
+    new Uint8Array(w.memory.buffer, to, rows.length).set(rows);
   }
   // ---- from memory: rows that were kept, and no recording at all
   // The notes as she keeps them. Bytes 4.. of facet 27 in row 0 are the recipe; its
@@ -48,6 +60,8 @@ class Desk {
     }
     this.eject();
     this.kept = rows;
+    this.w.hand_read();
+    this.feels(new Uint8Array(this.w.memory.buffer, this.w.hand_at(), this.hand.length).slice());
     this.name = name;
     seed = new DataView(rows.buffer, rows.byteOffset).getUint32(16 * 27 + 12, true) || seed;
     this.take(n);
@@ -56,9 +70,8 @@ class Desk {
   }
   // what the instrument makes of the kept rows, with this feeling
   recall() {
-    const w = this.w,
-      to = w.keep(this.kept.length / 512);
-    new Uint8Array(w.memory.buffer, to, this.kept.length).set(this.kept);
+    const w = this.w;
+    this.lay(this.kept);
     const wrong = w.recall(...this.feeling);
     if (wrong) throw Error(new TextDecoder().decode(new Uint8Array(w.memory.buffer, w.complaint(), wrong)));
     const n = w.looks(),
@@ -75,6 +88,7 @@ class Desk {
   take(data) {
     Object.assign(this, data);
     this.knots = notesOf(this.rows);
+    this.harmony = this.standing();
     this.strokes = [];
     for (let i = 0; i < this.n; i++) if (this.lanes[4 * i + 3]) this.strokes.push(i);
     this.plain = this.writes;
@@ -83,6 +97,24 @@ class Desk {
       this.tape = { duration: this.n / 100 + 0.8 };
       this.channels = [[], []];
     }
+  }
+  // the sections of the piece: first and last look, key, states, and the steps the bass
+  // takes above home
+  standing() {
+    const out = [],
+      w = this.w;
+    this.lay(this.rows);
+    for (let r = 1; r < this.rows.length / 512; r++) {
+      const at = w.stands(r),
+        [known, home, mode, sure, a, b, c, bass, first] = new Float32Array(w.memory.buffer, at, 9);
+      if (!known) continue;
+      const span = this.knots.subarray(6 * r - 6, 6 * r - 4);
+      let s = out.at(-1);
+      if (s?.first !== first) out.push((s = { first, from: span[0], home, mode, sure, near: [a, b, c].filter(Boolean), bass: [] }));
+      s.to = span[1];
+      if (bass >= 0 && s.bass.at(-1) !== bass) s.bass.push(bass);
+    }
+    return out;
   }
   feel(...feeling) {
     this.feeling = feeling;
@@ -93,10 +125,8 @@ class Desk {
   }
   // the melody of Starwake, played the way these notes were played
   carry() {
-    const w = this.w,
-      rows = this.kept || this.rows,
-      to = w.keep(rows.length / 512);
-    new Uint8Array(w.memory.buffer, to, rows.length).set(rows);
+    const w = this.w;
+    this.lay(this.kept || this.rows);
     const n = w.carry_over(30);
     if (!n) throw Error("There is nobody to learn from yet.");
     this.remember(new Uint8Array(w.memory.buffer, w.kept_at(), 512 * n).slice(), `Starwake, in the manner of ${this.name}`);
@@ -261,10 +291,24 @@ class Desk {
     while (r < this.knots.length / 6 && this.knots[6 * r] <= look) r++;
     return r;
   }
-  // the graph as a file: the rows as they are, 512 bytes each
-  save() {
-    const r = (this.kept || this.rows).slice();
+  // the graph as it is kept: the rows as they are, 512 bytes each, with her seed, what
+  // practice has proved to her arm, and the title
+  known() {
+    // with what her arm has felt since
+    const w = this.w;
+    this.lay(this.kept || this.rows);
+    new Uint8Array(w.memory.buffer, w.hand_at(), this.hand.length).set(this.hand);
+    w.hand_write();
+    const title = new TextEncoder().encode(this.name);
+    const at = w.letters(title.length); // may move the memory, so first
+    new Uint8Array(w.memory.buffer, at, title.length).set(title);
+    w.entitle();
+    const r = new Uint8Array(w.memory.buffer, w.kept_at(), (this.kept || this.rows).length).slice();
     new DataView(r.buffer).setUint32(16 * 27 + 12, seed, true);
+    return r;
+  }
+  save() {
+    const r = this.known();
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([r], { type: "application/octet-stream" }));
     a.download = `${this.name}.noderows`;
@@ -297,30 +341,62 @@ class Desk {
     }
     this.loop = [from, to];
     this.passes = [];
-    const coach = (this.coach = new Worker(URL.createObjectURL(new Blob([coachMain.toString(), "\ncoachMain()"], { type: "text/javascript" }))));
+    this.coach = [this.lecture(from, to, 6, (distance) => this.passes.push(distance), () => (this.coach = null))];
+    this.cue(from / 100 - 0.4);
+  }
+  // The whole piece, stretch after stretch, several at once where there are processors
+  // for it. What was practised before stays; the music goes on meanwhile.
+  practiseAll() {
+    this.rest();
+    const cuts = [0];
+    for (let i = 0; i < this.knots.length; i += 6) if (this.knots[i] - cuts.at(-1) >= 800) cuts.push(this.knots[i]);
+    if (this.n - cuts.at(-1) < 300 && cuts.length > 1) cuts.pop();
+    cuts.push(this.n);
+    const whole = (this.whole = { of: cuts.length - 1, done: 0, first: 0, best: 0 });
+    let next = 0;
+    this.coach = [];
+    const go = () => {
+      if (this.whole !== whole || next >= whole.of) return;
+      const [from, to] = [cuts[next], cuts[++next]];
+      let [first, best] = [0, 9];
+      const one = this.lecture(from, to, 3, (d) => ((first ||= d), (best = Math.min(best, d))), () => {
+        this.coach = this.coach?.filter((c) => c !== one);
+        whole.first += first;
+        whole.best += best;
+        if (++whole.done === whole.of) this.coach = null;
+        else go();
+      });
+      this.coach.push(one);
+    };
+    for (let k = clamp((navigator.hardwareConcurrency || 2) - 2, 1, 4); k--; ) go();
+  }
+  // somebody who practises one stretch in the background
+  lecture(from, to, passes, heard, over) {
+    const coach = new Worker(URL.createObjectURL(new Blob([coachMain.toString(), "\ncoachMain()"], { type: "text/javascript" })));
     coach.onmessage = ({ data }) => {
       if (data.over) {
         coach.terminate();
-        this.coach = null;
+        over();
       } else {
-        this.passes.push(data.distance);
         this.learn(from, to, data);
+        this.feels(data.hand);
+        heard(data.distance);
       }
       this.onpass?.();
     };
     coach.onerror = () => this.rest();
-    coach.postMessage({ binary: this.sound.binary, lanes: this.lanes.slice(4 * from, 4 * to), passes: 6 });
-    this.cue(from / 100 - 0.4);
+    coach.postMessage({ binary: this.sound.binary, lanes: this.lanes.slice(4 * from, 4 * to), passes, hand: this.hand });
+    return coach;
   }
   rest() {
-    this.coach?.terminate();
-    this.coach = this.loop = null;
+    this.coach?.forEach((c) => c.terminate());
+    this.coach = this.loop = this.whole = null;
   }
   // put the practised stretch into the whole part; it is heard from the next round on
   learn(from, to, { writes, rows }) {
     const cycle = (look) => (0.3 + look / 100) * 985248,
       [a, b] = [cycle(from), cycle(to)],
-      old = this.plain,
+      old = this.better || this.plain,
       out = [],
       state = new Map();
     let i = 0;
@@ -334,7 +410,7 @@ class Desk {
     for (const [reg, v] of state) out.push(b, reg, v);
     for (; i < old.length; i += 3) out.push(old[i], old[i + 1], old[i + 2]);
     this.better = Float64Array.from(out);
-    this.learned = { from, to, knots: notesOf(rows) };
+    this.learned = [...(this.learned || []).filter((l) => l.to <= from || l.from >= to), { from, to, knots: notesOf(rows) }];
     // and the notes know it: from facet 17 on a row is about playing and learning
     const mine = new Map();
     for (let r = 1; r < rows.length / 512; r++) mine.set(from + rail(rows, r, 2, 0), r);
@@ -388,6 +464,7 @@ class Desk {
   enter() {
     if (!this.writes) return;
     this.sound.start(PIECE.live, seed);
+    this.sound.send({ hand: this.hand });
     this.perform();
     const id = this.sound.id;
     this.sound.onfirst = (at, look) => {
@@ -619,7 +696,6 @@ class Monitor {
     line("#ffc65c", 2.5, hers.map((p) => [p[0], p[6]]));
     // the graph: notes in order, and arcs to where the same figure was before
     const near = (off) => `hsl(${Math.round(44 - 40 * clamp(off * 1.6 - 0.2, 0, 1))} 95% 66%)`;
-    const learned = desk.learned;
     for (let i = 0; i < desk.knots.length; i += 6) {
       const [a, b, midi, set, same] = desk.knots.subarray(i, i + 5);
       if (b < first || a > first + 600) continue;
@@ -641,7 +717,8 @@ class Monitor {
       g.fillStyle = "#f0e9dc";
       g.fill();
     }
-    if (learned && learned.to > first && learned.from < first + 600) {
+    for (const learned of desk.learned || []) {
+      if (learned.to <= first || learned.from >= first + 600) continue;
       g.fillStyle = "rgb(255 198 92 / .09)";
       g.fillRect(X(learned.from), 0, X(learned.to) - X(learned.from), high);
       for (let i = 0; i < learned.knots.length; i += 6) {

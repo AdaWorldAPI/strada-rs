@@ -133,6 +133,8 @@ const tests = {
     await page.click('#title [data-go="game"]');
     await page.evaluate(() => (($("machine").value = 100), $("machine").oninput()));
     await page.waitForFunction(() => sound.ms() > 2500, null, { timeout: 90000 });
+    // the clock runs on while a busy page stands still; its notes come when it is back
+    await page.waitForFunction(() => sound.looks.some((l) => l.look[21] > 0.01) && sound.looks.at(-1).look[20] > 200, null, { timeout: 20000 }).catch(() => {});
     const r = await page.evaluate(() => ({ slips: sound.looks.at(-1).look[20], loud: Math.max(...sound.looks.map((l) => l.look[21])) }));
     assert(r.slips > 200 && r.loud > 0.01, JSON.stringify(r));
     // the second violin invents: its bow moves although voice 1 of the game is nobody's solo
@@ -176,7 +178,7 @@ const tests = {
       const w = desk.writes;
       let sorted = true;
       for (let i = 3; i < w.length; i += 3) sorted &&= w[i] >= w[i - 3];
-      return { sorted, loop: desk.loop, place: desk.place(), notes: desk.learned.knots.length / 6,
+      return { sorted, loop: desk.loop, place: desk.place(), notes: desk.learned[0].knots.length / 6,
         // the stretch has all facets now, the rest those of the recording
         facets: [1, desk.rowAt(450)].map((r) => [...Array(32).keys()].filter((f) => desk.rows[512 * r + 16 * f + 1]).length), all: desk.passes.every((d) => d > 0 && d < 2), other: desk.better !== desk.plain };
     });
@@ -190,6 +192,61 @@ const tests = {
     await page.evaluate(() => play("lab"));
     await wait(400);
     assert(await page.evaluate(() => !desk.node && Math.abs(sound.pan.pan.value) < 0.1 && $("desk").hidden));
+  },
+
+  async "she keeps the way through the keys, and what her arm has felt"(page) {
+    await page.evaluate(async () => {
+      // a melody over chords nobody wrote: D Dorian for 16 seconds, then G Ionian
+      const parts = [[146.83, [[0, 15, 24], [5, 21, 24], [0, 19, 21], [10, 14, 17], [0, 15, 19]]], [196, [[0, 16, 19], [5, 17, 21], [7, 14, 23], [0, 16, 24]]]];
+      const n = 48000 * 32, ctx = new OfflineAudioContext(1, n, 48000), b = ctx.createBuffer(1, n, 48000), x = b.getChannelData(0);
+      for (let i = 0; i < n; i++) {
+        const t = i / 48000, second = t | 0, [home, chords] = parts[second < 16 ? 0 : 1];
+        chords[second % chords.length].forEach((s, v) => {
+          for (let h = 1; h < 5; h++) x[i] += ((v === 2 ? 0.16 : 0.05) * Math.sin(2 * Math.PI * home * 2 ** (s / 12) * h * t)) / h;
+        });
+        x[i] *= Math.min(1, (t % 1) / 0.03, (1 - (t % 1)) / 0.03);
+      }
+      await onDesk((d) => d.put(b, "Nobody's chords"));
+    });
+    await page.waitForFunction(() => desk.lanes, null, { timeout: 90000 });
+    const way = () => page.evaluate(() => desk.harmony.map((s) => [Math.round(s.from / 100), KEYS[s.home], MODES[s.mode], s.bass.slice(0, 4).map((b) => STEPS_OF[b]).join(" ")]));
+    const first = await way();
+    assert.deepEqual(first.map((s) => s.slice(1, 3)), [["D", "Dorian"], ["G", "Ionian"]], JSON.stringify(first));
+    assert(Math.abs(first[1][0] - 16) <= 3 && first[0][3] === "1 4 1 \u266d7", JSON.stringify(first));
+    // what practice has proved to the arm stays when the piece begins again, and goes into the file
+    await page.evaluate(() => desk.practise(0, 400));
+    await page.waitForFunction(() => desk.hand.some((h) => h), null, { timeout: 60000 });
+    assert(await page.evaluate(() => (desk.rest(), desk.cue(1), desk.hand.some((h) => h))));
+    const [file] = await Promise.all([page.waitForEvent("download"), page.evaluate(() => desk.save())]);
+    const rows = require("fs").readFileSync(await file.path());
+    await page.reload();
+    await page.evaluate(() => (quality = 0.25));
+    await page.setInputFiles("#file", { name: "chords.noderows", mimeType: "application/octet-stream", buffer: rows });
+    await page.waitForFunction(() => desk?.kept && desk.harmony?.length, null, { timeout: 30000 });
+    assert.deepEqual(await way(), first);
+    assert(await page.evaluate(() => desk.hand.some((h) => h)), "the arm has forgotten");
+    await page.waitForFunction(() => /^0:\d\d D Dorian/.test($("sections").textContent) && /Bass 1 4/.test($("stands").textContent), null, { timeout: 10000 });
+  },
+
+  async "the whole piece is practised, and every stretch stays better"(page) {
+    await page.evaluate(fiddler);
+    await page.waitForFunction(() => desk.lanes, null, { timeout: 60000 });
+    // one stretch first, then everything in short ones
+    await page.evaluate(() => desk.practise(0, 250));
+    await page.waitForFunction(() => desk.passes.length >= 2, null, { timeout: 60000 });
+    const alone = await page.evaluate(() => desk.better.length && desk.learned.length);
+    assert.equal(alone, 1);
+    await page.evaluate(() => $("all").onclick());
+    await page.waitForFunction(() => desk.whole?.done === desk.whole?.of, null, { timeout: 110000 });
+    const r = await page.evaluate(() => {
+      const spans = desk.learned.map((l) => [l.from, l.to]).sort((a, b) => a[0] - b[0]);
+      const w = desk.writes;
+      let sorted = true;
+      for (let i = 3; i < w.length; i += 3) sorted &&= w[i] >= w[i - 3];
+      const practised = [...Array(desk.rows.length / 512 - 1).keys()].filter((i) => desk.rows[512 * (i + 1) + 16 * 31 + 1]).length;
+      return { spans, n: desk.n, sorted, practised, notes: desk.rows.length / 512 - 1, whole: desk.whole, text: $("progress").textContent };
+    });
+    assert(r.sorted && r.spans[0][0] === 0 && r.spans.at(-1)[1] === r.n && r.practised >= r.notes - 1 && r.whole.best <= r.whole.first && !r.coach, JSON.stringify(r));
   },
 
   async "the part she plays can be faded alone"(page) {
@@ -229,6 +286,8 @@ const tests = {
     await page.waitForFunction(() => /not notes of Strada/.test($("trouble").textContent));
     await open(rows, "nobody.noderows");
     await page.waitForFunction(() => desk?.kept && desk.place() > 4, null, { timeout: 30000 });
+    // four seconds of what she played, not of a clock that ran on while the page stood still
+    await page.waitForFunction(() => desk.played.filter((p) => p[0] > 60 && p[6] > 0).length > 200 && desk.look[72] + desk.look[73] > 0.005, null, { timeout: 20000 }).catch(() => {});
     const r = await page.evaluate(() => {
       const near = (a, b) => Math.abs(1200 * Math.log2(a / b)) < 60;
       const line = [440, 494, 523, 659, 587, 440, 392, 330];
@@ -353,7 +412,7 @@ const tests = {
     await page.waitForFunction(() => document.body.classList.contains("idle"), null, { timeout: 20000 });
     await page.evaluate(fiddler);
     await page.waitForFunction(() => desk.lanes && !desk.student, null, { timeout: 60000 });
-    for (const name of ["Practise", "Memory", "Facets", "Mix"]) {
+    for (const name of ["Practise", "Memory", "Keys", "Facets", "Mix"]) {
       await page.click(`#tabs >> text="${name}"`);
       await wait(400);
       const r = await page.evaluate(() => ({ bar: $("bar").scrollHeight, seen: $("bar").clientHeight, wide: document.documentElement.scrollWidth, parts: [...document.querySelectorAll("[data-in]")].filter((e) => e.offsetHeight).map((e) => e.dataset.in) }));
@@ -375,7 +434,9 @@ const tests = {
   },
 };
 
-(async () => {
+module.exports = { fiddler };
+if (require.main === module)
+  (async () => {
   const browser = await chromium.launch({
     args: ["--autoplay-policy=no-user-gesture-required", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"],
   });

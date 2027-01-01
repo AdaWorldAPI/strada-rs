@@ -1,0 +1,27 @@
+# The page's own server, and the place where songs she has learnt are kept. Apart from
+# the workspace: it needs lance-graph with its storage, which needs a checkout of
+# lance-graph and of ndarray beside this repository. The page itself needs neither.
+[workspace]
+
+[package]
+name = "strada-server"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "signal", "sync"] }
+lance-graph = { path = "../../lance-graph/crates/lance-graph", default-features = false, features = ["planner", "ndarray-hpc"] }
+lance-graph-planner = { path = "../../lance-graph/crates/lance-graph-planner" }
+lance-graph-contract = { path = "../../lance-graph/crates/lance-graph-contract" }
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+strip = true

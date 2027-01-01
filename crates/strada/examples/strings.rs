@@ -36,7 +36,7 @@ fn main() {
             scope.spawn(move || {
                 let mut text = format!("--- {body} resonances\n");
                 for (name, base, strings) in [("one string", 220.0, one), ("same pitch, G and D free choice", D.open, one), ("open D, stopped G", D.open, two)] {
-                    let x = play(&two_tones(Fifths::Pure, base), strings, Body::Few(body), [0.0, 1.0, 1.0], 11_000);
+                    let x = play(&two_tones(Fifths::Pure, base, 14), strings, Body::Few(body), [0.0, 1.0, 1.0], 11_000);
                     let (l, r) = (ear(&x[96_000..], 0), ear(&x[96_000..], 1));
                     let comma = base * (531_441.0 / 524_288.0 - 1.0);
                     text += &format!("{name}: beats");

@@ -47,6 +47,16 @@ fn spread(v: &[f64]) -> f64 {
     (v.iter().map(|x| (x - m).powi(2)).sum::<f64>() / v.len().max(1) as f64).sqrt()
 }
 
+impl Kept {
+    fn six(&self) -> [f64; 6] {
+        self.line.parts(self.looks)
+    }
+
+    fn twelve(&self) -> [f64; 12] {
+        self.level.parts(self.looks)
+    }
+}
+
 fn notes(rows: &[NodeRow]) -> Vec<(usize, Kept)> {
     rows.iter()
         .enumerate()
@@ -64,32 +74,32 @@ impl Performer {
         let moved: Vec<_> = told.iter().filter(|v| v[1] > 0.0).collect();
         let shape = [false, true].map(|long| {
             let of: Vec<_> = all.iter().filter(|(n, _)| (*n >= LONG) == long).collect();
-            core::array::from_fn(|i| middle(of.iter().map(|(_, k)| k.level[i] - mean(&k.level)).collect()))
+            core::array::from_fn(|i| middle(of.iter().map(|(_, k)| k.twelve()[i] - mean(&k.twelve())).collect()))
         });
         let strokes = all.iter().filter(|(n, k)| k.stroke && *n >= 18);
         // a leap inside what was taken for one note is not an arrival
-        let arrivals = strokes.map(|(_, k)| 100.0 * (k.line[0] - middle(k.line.to_vec()))).filter(|c| c.abs() < 60.0);
+        let arrivals = strokes.map(|(_, k)| 100.0 * (k.six()[0] - middle(k.six().to_vec()))).filter(|c| c.abs() < 60.0);
         Performer {
             notes: [all.len(), told.len()],
             swings: moved.len() as f64 / told.len().max(1) as f64,
             vibrato: [0, 1].map(|i| middle(moved.iter().map(|v| v[i]).collect())),
             shape,
             arrives: middle(arrivals.collect()),
-            range: spread(&all.iter().map(|(_, k)| mean(&k.level)).collect::<Vec<_>>()),
+            range: spread(&all.iter().map(|(_, k)| mean(&k.twelve())).collect::<Vec<_>>()),
         }
     }
 
     /// Play something else like that.
     pub fn play(&self, rows: &[NodeRow]) -> Vec<NodeRow> {
         let all = notes(rows);
-        let level: Vec<f64> = all.iter().map(|(_, k)| mean(&k.level)).collect();
+        let level: Vec<f64> = all.iter().map(|(_, k)| mean(&k.twelve())).collect();
         let (usual, own) = (mean(&level), spread(&level));
         // high notes carry the phrase where the piece itself has no loudness to range over
-        let high: Vec<f64> = all.iter().map(|(_, k)| mean(&k.line)).collect();
+        let high: Vec<f64> = all.iter().map(|(_, k)| mean(&k.six())).collect();
         let (centre, reach) = (mean(&high), spread(&high).max(1e-6));
         let mut out = vec![rows[0]];
         for (i, (row, (n, k))) in rows[1..].iter().zip(&all).enumerate() {
-            let pitch = middle(k.line.to_vec());
+            let pitch = middle(k.six().to_vec());
             let mut line = [pitch; 6];
             if k.stroke {
                 line[0] += self.arrives / 100.0;
@@ -170,7 +180,7 @@ mod tests {
             assert!(
                 x.0 == y.0
                     && x.1.stroke == y.1.stroke
-                    && (middle(x.1.line.to_vec()) - middle(y.1.line.to_vec())).abs() < 0.02
+                    && (middle(x.1.six().to_vec()) - middle(y.1.six().to_vec())).abs() < 0.02
             );
         }
         // read back from the other piece it is the same manner
