@@ -691,3 +691,69 @@ beat; the tracker shows every third. Stops and tempo change at 29 places (`score
 in BWV 1047 at 41 (`score::BRANDENBURG`), where solo and orchestra alternate in the score.
 Bach left no stops, so both are readings and not sources. In BWV 1047 a tone that two parts begin
 together is played once.
+
+## Music theory as reasoning
+
+`reason.rs` reads a score beat by beat: the chord that explains the tones best, the key as the
+likeliest path (Temperley's profiles), the chord's function in it. A dominant wants its tonic, and
+that is said before the next chord is looked at. From what then comes, and from the voices, follow
+twelve kinds of moments, each with its reason in words and the tones that prove it. BWV 1047 goes F,
+C, D minor, C, B♭, C minor, G minor, A minor and is home in bar 103, where all play one line.
+
+Dominants get what they want in 21 to 71 % of the cases, the same wish after any other chord comes
+true in 12 to 17 %. Mostly the chord simply stays open for a beat; "Deception" is said only when a
+tonic or subdominant chord comes instead.
+
+**Subject, predicate, object, frequency, confidence.** `belief.rs` gives every change of chord to
+lance-graph's `arm-discovery`, which finds rules by counting. Learnt from seven concerts and tried on
+the eighth, never heard: 22.6 % of 1166 next chords right, among 24, against 12.7 % for always the same
+answer. Filling in the chord between two known ones: 28.7 % against 21.5 %. Her first beliefs were far
+too sure: said 79 %, came 12 %, because three of three is no certainty and thirty repeats in one
+piece are not thirty witnesses. Now a special belief is revised with the general one and a piece counts
+as six witnesses at most, and what she says is near what comes (27 and 27, 37 and 34, but 42 and 25).
+The two constants were chosen on the same eight pieces.
+
+**Qualia.** In the archive of 219 states the musical words and the 17 axes agree: "deceptive" goes with
+tension +0.38 and hunger for resolution +0.31, minor modes with grief +0.33, rising lines with arousal
++0.19, each p < 0.001 in a shuffle test. "Return" goes with no axis. Words and numbers have one
+author, so this is consistency and not evidence about listeners. A moment gets the nearest state among
+those whose words name its technique.
+
+**Playing it.** `insight.rs` gives every beat a tempo, a loudness and stops. The hand knows what
+comes: time gives way in the beat before a reunion, an ascent grows from its first tone, a deception
+drops, one voice alone is free, all in one tone get everything. The surer she is, the more she leans
+in. Where stops are written down already they stay. It can be switched off on the page under "Why".
+Nobody has compared it with recordings of players.
+
+## Less than F64
+
+A bowed string drives 131 resonances 192 000 times a second in F64, two to a register in a browser. In
+F32 four fit. Measured in node with the page's own WebAssembly, one thread:
+
+| | F64 | F32 body |
+|---|---|---|
+| last act of the circle | 1.24 times real time | 2.33 |
+| three bowed strings | 4.3 | 6.1 |
+| organ alone (F32 already) | 28 | 28 |
+
+A low resonance stands at the edge of stability, its coefficients close to −2 and 1, and F32 would lose
+it there. Kept as the distance from that edge it is off by less than a cent. The sound differs from
+F64 by 88 dB less than itself, over eight seconds; the same strokes lock and the same fail. Dead
+resonances are set to zero, because numbers near the smallest there are had made a silent string many times
+slower. The change belongs into ndarray and is kept as a patch: `docs/experiments/f32-body`.
+
+What else was considered for this loop, where each sample needs the one before:
+
+| format | in this loop | where it does fit here |
+|---|---|---|
+| CodecBF16 (8 bits of mantissa) | 20 cents off at 270 Hz, error as loud as the sound | speeds of motion curves, in use |
+| Codec9 (8 bits and a sign) | the same | its sign of "never touched" for what was not learnt |
+| helix, bgz17 | compare places, do not step a resonance | nearest state, key or figure among many |
+| ONNX, TFLite kernels | are for whole layers known in advance, not for a loop | if a block of samples is computed at once |
+| power sums | the repositories' are exact statistics of groups | the sum of cᵢ·zᵢⁿ over all resonances is the answer of the body |
+| lance-graph-nsl | picks neighbours in graphs for training | nowhere here |
+
+That last but one is the next step worth trying. What reaches the bridge left the bow at least 16 samples
+earlier, so the body could take 16 at a time, as one product of a fixed matrix with its state. By
+counting multiplications that is about half again. It is a count and not a measurement.
+

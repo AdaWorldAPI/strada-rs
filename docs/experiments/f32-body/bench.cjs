@@ -1,0 +1,2 @@
+const fs=require("fs"); const w=new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync(process.argv[2]))).exports;
+for (const [name,p,from,c] of [["circle, last act",0,150000],["three strings (double concerto)",64,0,7],["organ alone (toccata)",64,0,2]]) { w.start(p,7,from); if(c) w.act(23,c,0,0); let best=1e9; for (let i=0;i<4;i++) w.render(); for(let r=0;r<3;r++){ const t=performance.now(); for(let i=0;i<1500;i++) w.render(); best=Math.min(best,performance.now()-t);} console.log(name.padEnd(34),(1500/best).toFixed(2)+" times real time"); }

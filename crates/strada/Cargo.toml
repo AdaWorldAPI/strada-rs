@@ -9,4 +9,5 @@ publish.workspace = true
 [dependencies]
 ndarray.workspace = true
 lance-graph-contract.workspace = true
+lance-graph-arm-discovery.workspace = true
 causal-edge.workspace = true

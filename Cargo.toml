@@ -14,6 +14,7 @@ ndarray = { git = "https://github.com/AdaWorldAPI/ndarray", rev = "b4e98a9eb3f8e
 # The graph. Two crates without dependencies of their own.
 lance-graph-contract = { git = "https://github.com/AdaWorldAPI/lance-graph", rev = "a7fb593e906f53b3f8f64e6b66544a63bd9c587a" }
 causal-edge = { git = "https://github.com/AdaWorldAPI/lance-graph", rev = "a7fb593e906f53b3f8f64e6b66544a63bd9c587a" }
+lance-graph-arm-discovery = { git = "https://github.com/AdaWorldAPI/lance-graph", rev = "a7fb593e906f53b3f8f64e6b66544a63bd9c587a" }
 strada = { path = "crates/strada" }
 
 [profile.release]
