@@ -622,3 +622,32 @@ over the fixed hand.
 Tones that swell go the other way, 32 takes each: at the usual force 79 % instead of 89
 (−10 ± 6), at 1.4 times that 58 instead of 83 (−25 ± 6), at twice that 53 instead of 41
 (+12 ± 7). The hand's forces were measured on the old string and would have to be measured again.
+
+**A hand that learns the rolling string.** It tries 84 ways to play a swelling tone, a force, how
+that force follows the speed, and a place on the string, and keeps the best of eight tones each.
+Then other players use what it learnt, at three loudnesses:
+
+| string | tones | hand as it was | learnt | gain |
+|---|---|---|---|---|
+| sideways only | practised | 87 % clean | 95 % | +8 ± 2 |
+| rolling | practised | 73 | 97 | +24 ± 3 |
+| sideways only | between them | 87 | 95 | +7 ± 3 |
+| rolling | between them | 74 | 99 | +25 ± 5 |
+
+So the rough swells came from the hand. The rolling string wants about half as much force again,
+and relatively more of it when the bow is slow. With both hands taught it is ahead by 2 ± 2 and
+4 ± 2 points, which is not settled. These tones swell and have a vibrato; whole pieces were not tried.
+
+**An electric violin.** A body that gives way a seventh as much, and a pickup at the bridge. Fast notes of
+125 ms, eight players; clean means one slip a period while the bow is on the string:
+
+| stroke | best force | sideways only | rolling |
+|---|---|---|---|
+| springing bow | 2.5 | 36 % | 47 % |
+| the same, lighter | 1.8 | 3 | 30 |
+| hard accent | 1.4 | 45 | 48 |
+| the same, lighter | 1.0 | 18 | 42 |
+
+The shear helps short bowed notes speak, most where there is too little force. Brightness of the
+attack moves by less than 1 dB. Plucked notes hardly change (1.3 dB softer): without a bow on the
+string nothing couples the two waves. Long tones on this instrument are bad on either string.

@@ -35,7 +35,16 @@
      at: usize,
      bridge_lp: f64,
      nut_lp: f64,
-@@ -739,6 +746,7 @@
+@@ -663,6 +670,8 @@
+     neighbours: Vec<Neighbour>,
+     room: Option<Room>,
+     slips: u64,
++    /// Force on the bridge during the last frame, what a pickup there hears.
++    pub pickup: [f64; FRAME],
+ }
+ 
+ impl Violin {
+@@ -739,6 +748,7 @@
              held: 0.0,
              left: vec![0.0; DELAY],
              right: vec![0.0; DELAY],
@@ -43,7 +52,31 @@
              at: 0,
              bridge_lp: 0.0,
              nut_lp: 0.0,
-@@ -910,7 +918,18 @@
+@@ -769,6 +779,7 @@
+                 .collect(),
+             room: (preset.room > 0.0).then(|| Room::new(preset.room)),
+             slips: 0,
++            pickup: [0.0; FRAME],
+         }
+     }
+ 
+@@ -837,6 +848,7 @@
+         let (bridge, nut) = ends(p.dull);
+         let lost = lost(p.dull);
+         let (ear_sin, ear_cos) = (2.0 * core::f64::consts::PI * 0.35 / (PHI * PHI)).sin_cos();
++        self.pickup = [0.0; FRAME];
+         let mut acc = [0.0f64; 2];
+         for k in 0..steps {
+             let u = k as f64 / steps as f64;
+@@ -881,6 +893,7 @@
+             let vb = (self.held + self.b0_sum * z * 2.0 * from_bridge + self.b0_sum * others)
+                 / (1.0 + self.b0_sum * z + self.b0_sum * weight);
+             let push = z * (2.0 * from_bridge - vb) + (others - weight * vb);
++            self.pickup[k / OVERSAMPLE] += push / OVERSAMPLE as f64;
+             let (fp, fr) = (F64x8::splat(push), F64x8::splat(self.rub));
+             let mut held = F64x8::splat(0.0);
+             let (mut l_out, mut r_out) = (F64x8::splat(0.0), F64x8::splat(0.0));
+@@ -910,7 +923,18 @@
              self.bridge_lp += bridge * ((vb - from_bridge) - self.bridge_lp);
              self.nut_lp += nut * (-from_nut - self.nut_lp);
              let (back_b, back_n) = (0.9985 * 0.994 * self.bridge_lp, 0.9975 * self.nut_lp);
@@ -63,7 +96,7 @@
              // the hair under the string right now
              let (e1, e2) = self.rng.normal_pair();
              self.rough += af * (e1 - self.rough);
-@@ -929,10 +948,10 @@
+@@ -929,10 +953,10 @@
              let mut force = 0.0;
              if n0 > 1e-4 {
                  let gap = v - vh;
@@ -77,7 +110,7 @@
                  let disc = b * b - 4.0 * c;
                  if grip.abs() <= still * n0 {
                      // once slipping, the string keeps slipping as long as it can
-@@ -942,7 +961,7 @@
+@@ -942,7 +966,7 @@
                          0.0
                      };
                      if slide > 1e-9 {
@@ -86,7 +119,7 @@
                      } else {
                          force = grip;
                          self.sticking = true;
-@@ -953,11 +972,11 @@
+@@ -953,11 +977,11 @@
                      } else {
                          x
                      };
@@ -100,7 +133,7 @@
                  self.heat += ((8.0 * force.abs() * slip.abs()).min(1.0) - self.heat) / (FS * 0.004);
                  if self.sticking {
                      self.stretch += DT * slip;
-@@ -969,11 +988,16 @@
+@@ -969,11 +993,16 @@
                  self.sticking = false;
              }
              // the scales cannot stand up any further than they do at about 0.7 N
