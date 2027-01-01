@@ -113,7 +113,7 @@ const tests = {
     await page.click("#bandTabs [data-part=why]");
     await page.waitForFunction(() => band.reasons?.moments.length > 50 && $("nowIs").textContent.includes("D minor") && $("moments").textContent.includes(" beats: "), null, { timeout: 20000 });
     const why = await page.evaluate(() => band.reasons);
-    assert(why.beats.length === 572 && why.tally[1] > 2 * why.tally[2], JSON.stringify(why.tally));
+    assert(why.beats.length === 572 && why.beats.filter((b) => b.goal).length > 500 && why.tally[1] > 2 * why.tally[2], JSON.stringify(why.tally));
     await page.click("#bandTabs [data-part=organ]");
     await page.click("#tutti");
     await page.waitForFunction(() => band.heard === TUTTI && document.querySelectorAll("#stops [aria-pressed=true]").length === 13, null, { timeout: 20000 });

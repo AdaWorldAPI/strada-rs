@@ -12,7 +12,7 @@
 //! can be joined into one that does not exist, as Yamaha's workstations did around 1990.
 
 use crate::bow::{Size, flowing_force};
-use crate::insight::{self, Touch};
+use crate::insight::{self, Ear, Touch};
 use crate::motion::Rng;
 use crate::score::{CONCERTS, Score, Turn};
 use crate::stage::{LOOK, LOOK_PLAYER, rooted};
@@ -513,6 +513,9 @@ pub struct Band {
     piece: Option<usize>,
     /// Loudness she gives now.
     swell: f32,
+    ear: Ear,
+    /// How many dB the ear may add to the plan or take from it.
+    nuance: f64,
     /// First step, the one after the last, and steps of silence before it begins again.
     span: [usize; 3],
     place: f64,
@@ -537,6 +540,8 @@ pub struct Band {
     rng: Rng,
     noise: u32,
     low: [f64; 2],
+    /// Energy that reached the ear within the last millisecond.
+    hears: f64,
 }
 
 fn hertz(key: f64) -> f64 {
@@ -558,6 +563,8 @@ impl Band {
             understands: true,
             piece: None,
             swell: 1.0,
+            ear: Ear::default(),
+            nuance: 2.5,
             tempo: [92.0, 1.0],
             split: 4,
             span: [0, STEPS, 0],
@@ -579,6 +586,7 @@ impl Band {
             hall: Hall::new(),
             rng: Rng::new(seed ^ 0xB_A2D),
             noise: 0x2545_F491 ^ seed as u32 | 1,
+            hears: 0.0,
             low: [0.0; 2],
         };
         band.concert(0);
@@ -654,9 +662,9 @@ impl Band {
         self.understands
     }
 
-    /// How the beat of this step is played.
-    fn touch(&self, step: usize) -> Touch {
-        self.touches.get(step / self.split).copied().unwrap_or(Touch::PLAIN)
+    /// How this place is played, in steps from the start of the piece.
+    fn touch(&self, at: f64) -> Touch {
+        insight::along(&self.touches, at / self.split as f64)
     }
 
     /// Concert `n` of [`CONCERTS`], in the way it is meant to be played.
@@ -770,7 +778,7 @@ impl Band {
             self.stops = match self.turn(s) {
                 Some(t) => t.stops,
                 None if self.touches.is_empty() => drawn(4 * (s - from) / (to - from)),
-                None => self.touch(s).stops,
+                None => self.touch(s as f64).stops,
             };
         }
         let left = 1.0 - self.place.fract();
@@ -802,8 +810,8 @@ impl Band {
         // slowly faster, most of it late
         let gone = (self.place / (to - from) as f64).min(1.0);
         let faster = 1.0 + (self.tempo[1] - 1.0) * gone * gone;
-        let pace =
-            self.turn(from + whole).map_or(1.0, |t| t.pace) * f64::from(self.touch((from + whole).min(to - 1)).pace);
+        let pace = self.turn(from + whole).map_or(1.0, |t| t.pace)
+            * f64::from(self.touch((from as f64 + self.place).min(to as f64 - 0.5)).pace);
         self.place += self.tempo[0] * pace * faster * self.split as f64 / 60_000.0;
         let long = (to - from + rest) as f64;
         if self.place >= long {
@@ -984,8 +992,14 @@ impl Band {
         self.strike();
         self.bow();
         // where the stops are written down already, loudness is mostly theirs
-        let most = if self.turns.is_empty() { 1.6 } else { 1.12 };
-        let (was_swell, to) = (self.swell, self.step.map_or(1.0, |s| self.touch(s).swell.min(most)));
+        let own = if self.turns.is_empty() { 1.0 } else { 0.3 };
+        let planned = self.step.map_or(1.0, |_| self.touch(self.span[0] as f64 + self.place).swell.powf(own));
+        let power = core::mem::take(&mut self.hears) / FRAME as f64;
+        let asks = match self.touches.is_empty() || self.step.is_none() {
+            true => 1.0,
+            false => self.ear.listen(power, f64::from(planned), self.nuance * f64::from(own)),
+        };
+        let (was_swell, to) = (self.swell, planned * asks as f32);
         self.swell += 0.012 * (to - self.swell);
         let swell = [was_swell, self.swell];
         let level: [[f32; 2]; PLAYERS] = core::array::from_fn(|w| [was[w] as f32, self.now[w] as f32]);
@@ -1073,6 +1087,8 @@ impl Band {
                 let over = (y.abs() - 0.7).max(0.0);
                 *o = if over > 0.0 { y.signum() * (0.7 + 0.29 * over / (0.29 + over)) } else { y };
             }
+            // an ear makes less of the deep than a microphone does
+            self.hears += (f64::from(o[0] + o[1]) - self.low[0]).powi(2);
             self.low[0] += 0.02 * (f64::from(o[0] + o[1]) - self.low[0]);
             self.low[1] += 0.0016 * (self.low[0] * self.low[0] - self.low[1]);
         }
@@ -1202,7 +1218,12 @@ mod tests {
     #[test]
     fn beginning_and_rest_make_the_whole() {
         for who in [Player::Flute, Player::Piano] {
-            let [whole, first, rest] = [0, 1, 2].map(|part| play(&mut one(who, 0, 72, part), 400));
+            let [whole, first, rest] = [0, 1, 2].map(|part| {
+                let mut b = one(who, 0, 72, part);
+                // an ear would hear three different things and ask for three
+                b.nuance = 0.0;
+                play(&mut b, 400)
+            });
             for ((w, f), r) in whole.iter().zip(&first).zip(&rest) {
                 assert!((w - f - r).abs() < 1e-5);
             }
@@ -1295,5 +1316,39 @@ mod tests {
         b.span(50_000, 0, 99_999);
         b.tempo(1e9);
         play(&mut b, 300);
+    }
+
+    /// Correlation of the planned loudness with the one that is heard, in dB.
+    fn lands(concert: usize, nuance: f64, seconds: usize) -> f64 {
+        let mut b = Band::new(7);
+        b.concert(concert);
+        b.nuance = nuance;
+        let (mut x, mut y) = (vec![], vec![]);
+        let (mut mean, mut out) = ([0.0f64; 2], [[0.0f32; 2]; FRAME]);
+        for ms in 0..1000 * seconds {
+            let planned = f64::from(b.touch(b.span[0] as f64 + b.place).swell);
+            b.render(&mut out);
+            for (m, p) in mean.iter_mut().zip([planned * planned, b.hears / FRAME as f64]) {
+                *m += 0.004 * (p - *m);
+            }
+            if ms > 2000 && ms % 50 == 0 && mean[1] > 1e-6 {
+                x.push(10.0 * mean[0].log10());
+                y.push(10.0 * mean[1].log10());
+            }
+        }
+        let of = |v: &[f64]| v.iter().sum::<f64>() / v.len() as f64;
+        let (a, c) = (of(&x), of(&y));
+        let sum = |f: &dyn Fn(f64, f64) -> f64| x.iter().zip(&y).map(|(p, q)| f(p - a, q - c)).sum::<f64>();
+        sum(&|p, q| p * q) / (sum(&|p, _| p * p) * sum(&|_, q| q * q)).sqrt()
+    }
+
+    #[test]
+    fn the_ear_makes_the_plan_heard() {
+        let (deaf, hearing) = std::thread::scope(|s| {
+            let deaf = s.spawn(|| lands(4, 0.0, 20));
+            let hearing = lands(4, 2.5, 20);
+            (deaf.join().unwrap(), hearing)
+        });
+        assert!(hearing > deaf + 0.05, "{deaf:.2} {hearing:.2}");
     }
 }

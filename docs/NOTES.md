@@ -719,11 +719,28 @@ tension +0.38 and hunger for resolution +0.31, minor modes with grief +0.33, ris
 author, so this is consistency and not evidence about listeners. A moment gets the nearest state among
 those whose words name its technique.
 
-**Playing it.** `insight.rs` gives every beat a tempo, a loudness and stops. The hand knows what
-comes: time gives way in the beat before a reunion, an ascent grows from its first tone, a deception
-drops, one voice alone is free, all in one tone get everything. The surer she is, the more she leans
-in. Where stops are written down already they stay. It can be switched off on the page under "Why".
-Nobody has compared it with recordings of players.
+**Playing it.** The first version leaned into a resolution the more, the surer she was that it would
+come, and one beat before. That was an error in the idea: she has the whole score and knows. Now
+`insight::plan` sets out from every arrival and lays the way to it back to the last one of the same weight,
+34 beats at most. It grows, drives on and gives way at the end. Before a deception time does not give way, so
+nobody is warned. What was learnt from other pieces stands for the listener, who does not know the end: what
+they do not see coming weighs more.
+
+The plan is a curve ruler and not a row of beats. Tempo and loudness are smooth lines that run through the
+beats ahead as well as those behind, where a filter that only looked back came late. The ruler is lifted
+where the music breaks. Time that is taken is given back.
+
+**The mind plans, the ear decides the nuance.** `insight::Ear` hears what comes out of the room and
+compares it with what was planned for that same moment, at most 2.5 dB more or less. Correlation of planned
+and heard loudness, first 30 s, without and with the ear:
+
+| Brandenburg 2 | Mountain King | Brandenburg 5 | Beethoven 5 | Rondo | Two violins | Prelude in C |
+|---|---|---|---|---|---|---|
+| 0.34, 0.35 | 0.67, 0.76 | 0.71, 0.67 | 0.55, 0.67 | 0.87, 0.90 | 0.68, 0.81 | 0.86, 0.83 |
+
+Better in five, worse in two. In the Toccata it is −0.50 and −0.46: there the stops are written down and
+decide, and the plan may move the loudness by about 1 dB only. It can be switched off on the page
+under "Why". Nobody has compared it with recordings of players.
 
 ## Less than F64
 
