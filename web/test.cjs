@@ -108,7 +108,11 @@ const tests = {
     // a long piece can be entered anywhere, and its stops and place are those of the score
     await page.selectOption("#concert", "2");
     await page.evaluate(() => (($("bandStrip").value = 490), $("bandStrip").oninput()));
-    await page.waitForFunction(() => band.step > 6700 && band.step < 7400 && band.heard === 0b100 && band.state().steps === 13728, null, { timeout: 20000 });
+    await page.waitForFunction(() => band.step > 6700 && band.step < 7400 && band.heard === (1 << 12) + (1 << 14) && band.state().steps === 13728, null, { timeout: 20000 });
+    await page.click("#bandTabs [data-part=organ]");
+    await page.click("#tutti");
+    await page.waitForFunction(() => band.heard === TUTTI && document.querySelectorAll("#stops [aria-pressed=true]").length === 13, null, { timeout: 20000 });
+    await page.click("#bandTabs [data-part=tracker]");
     // a tone typed into an empty page is heard, and the page goes round
     await page.selectOption("#concert", "0");
     await page.focus("#tracker");

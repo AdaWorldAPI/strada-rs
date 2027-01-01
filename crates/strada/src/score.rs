@@ -4,7 +4,7 @@
 //! The page has one key a line, so chords have to be dealt out. The highest tone goes to
 //! the first line, the lowest to the last, and whoever is free takes the others.
 
-use crate::band::{HOLD, LINES, Page, STEPS, empty};
+use crate::band::*;
 
 /// A note of a file, in steps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -246,12 +246,11 @@ const fn turn(beat: usize, pace: f64, stops: u16) -> Turn {
 /// its tempo, so this is one way among many: everything for the chords, little for the runs
 /// between them, and a fugue that grows each time the pedal enters.
 const TOCCATA: [Turn; 29] = {
-    const ALL: u16 = 0b1_1111_1111;
-    const PLENUM: u16 = 0b0_1011_1111;
-    const BRIGHT: u16 = 0b0_0011_1100;
-    const CLEAR: u16 = 0b0_0010_1100;
-    const SOFT: u16 = 0b0_0000_1100;
-    const ALONE: u16 = 0b0_0000_0100;
+    const ALL: u16 = TUTTI;
+    const BRIGHT: u16 = EIGHT | FOUR | TWELFTH | TWO;
+    const CLEAR: u16 = EIGHT | FOUR | TWO;
+    const SOFT: u16 = EIGHT | FOUR;
+    const ALONE: u16 = CELESTE | HUMMINGBIRD;
     [
         turn(0, 0.85, ALL),
         turn(12, 1.10, BRIGHT),
@@ -272,9 +271,9 @@ const TOCCATA: [Turn; 29] = {
         turn(340, 1.30, PLENUM),
         turn(372, 1.32, CLEAR),
         turn(388, 1.32, SOFT),
-        turn(432, 1.30, PLENUM),
+        turn(432, 1.30, PLENUM | TROMBONE),
         turn(456, 1.32, SOFT),
-        turn(476, 1.28, PLENUM),
+        turn(476, 1.28, PLENUM | TRUMPET | TROMBONE),
         // and the free end
         turn(504, 0.80, ALL),
         turn(508, 1.20, BRIGHT),
@@ -284,6 +283,65 @@ const TOCCATA: [Turn; 29] = {
         turn(544, 1.25, ALL),
         turn(560, 0.55, ALL),
         turn(568, 0.45, ALL),
+    ]
+};
+
+/// Brandenburg Concerto No. 2, first movement. Soloists and orchestra take turns in it, so a
+/// small organ and a big one do. The places are Bach's, the stops are not.
+const BRANDENBURG: [Turn; 42] = {
+    const SOLO: u16 = EIGHT | FOUR | TWO;
+    const SWEET: u16 = CELESTE | FOUR;
+    /// Next to nothing, so that what follows is enormous.
+    const BIRD: u16 = CELESTE | HUMMINGBIRD;
+    const PROUD: u16 = PLENUM | TRUMPET;
+    const GRAND: u16 = PLENUM | TRUMPET | TROMBONE | CLARION;
+    [
+        turn(0, 1.00, PROUD),
+        turn(32, 1.00, BIRD),
+        turn(40, 1.00, PROUD),
+        turn(48, 1.00, GALLERY),
+        turn(56, 1.00, PROUD),
+        turn(64, 1.00, SOLO),
+        turn(72, 1.00, PROUD),
+        turn(80, 1.00, BIRD),
+        turn(88, 1.00, GRAND),
+        turn(112, 1.00, SWEET),
+        turn(120, 1.00, PLENUM),
+        turn(152, 1.00, GRAND),
+        turn(196, 1.00, SOLO),
+        turn(228, 1.00, PROUD),
+        turn(236, 0.98, BIRD),
+        turn(252, 0.98, SWEET),
+        // one stop after the other, beat by beat
+        turn(264, 1.00, SOLO),
+        turn(265, 1.00, SOLO | TWELFTH | SIXTEEN),
+        turn(266, 1.00, PLENUM),
+        turn(267, 1.00, PROUD),
+        turn(268, 1.00, GRAND),
+        turn(304, 1.00, PLENUM),
+        turn(324, 1.00, GRAND),
+        turn(332, 1.00, SOLO),
+        turn(348, 0.98, GALLERY),
+        turn(372, 1.00, PROUD),
+        turn(392, 1.00, GRAND),
+        turn(400, 1.00, BIRD),
+        // one stop after the other, beat by beat
+        turn(404, 1.00, SOLO),
+        turn(405, 1.00, SOLO | TWELFTH | SIXTEEN),
+        turn(406, 1.00, PROUD),
+        turn(407, 1.00, GRAND),
+        // everybody plays the same line
+        turn(408, 0.97, TUTTI),
+        turn(424, 1.00, SOLO),
+        turn(448, 1.00, BIRD),
+        // one stop after the other, beat by beat
+        turn(452, 1.00, SOLO),
+        turn(453, 1.00, SOLO | TWELFTH | SIXTEEN),
+        turn(454, 1.00, PROUD),
+        turn(455, 1.00, GRAND),
+        turn(456, 0.98, TUTTI),
+        turn(466, 0.85, TUTTI),
+        turn(470, 0.60, TUTTI),
     ]
 };
 
@@ -336,12 +394,12 @@ macro_rules! notes {
 pub const CONCERTS: [Concert; 8] = [
     Concert {
         name: "Bach: Brandenburg Concerto No. 2",
-        tempo: [92.0, 1.0],
+        tempo: [94.0, 1.0],
         levels: [0.0, 0.0, 0.0, 1.0],
         parts: [0; 4],
         stops: (0, true),
-        room: 0.85,
-        turns: &[],
+        room: 0.92,
+        turns: &BRANDENBURG,
         notes: notes!("brandenburg2"),
     },
     Concert {
@@ -369,7 +427,7 @@ pub const CONCERTS: [Concert; 8] = [
         tempo: [84.0, 1.0],
         levels: [0.75, 0.9, 0.7, 0.0],
         parts: [0; 4],
-        stops: (0b100, false),
+        stops: (EIGHT, false),
         room: 0.35,
         turns: &[],
         notes: notes!("brandenburg5"),
@@ -379,7 +437,7 @@ pub const CONCERTS: [Concert; 8] = [
         tempo: [208.0, 1.0],
         levels: [0.9, 0.35, 0.45, 0.55],
         parts: [0; 4],
-        stops: (0b0_0010_1110, false),
+        stops: (SIXTEEN | EIGHT | FOUR | TWO | TRUMPET, false),
         room: 0.55,
         turns: &[],
         notes: notes!("fifth"),
@@ -389,7 +447,7 @@ pub const CONCERTS: [Concert; 8] = [
         tempo: [126.0, 1.0],
         levels: [0.0, 0.0, 1.0, 0.0],
         parts: [0; 4],
-        stops: (0b100, false),
+        stops: (EIGHT, false),
         room: 0.2,
         turns: &[],
         notes: notes!("turca"),
@@ -399,7 +457,7 @@ pub const CONCERTS: [Concert; 8] = [
         tempo: [88.0, 1.0],
         levels: [1.0, 0.0, 0.3, 0.3],
         parts: [0; 4],
-        stops: (0b1100, false),
+        stops: (EIGHT | FOUR, false),
         room: 0.5,
         turns: &[],
         notes: notes!("double"),
@@ -409,7 +467,7 @@ pub const CONCERTS: [Concert; 8] = [
         tempo: [66.0, 1.0],
         levels: [0.0, 0.5, 1.0, 0.8],
         parts: [0, 2, 1, 2],
-        stops: (0b1100, false),
+        stops: (EIGHT | FOUR, false),
         room: 0.8,
         turns: &[],
         notes: notes!("prelude"),

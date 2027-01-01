@@ -4,7 +4,9 @@
 // It is told the same numbered actions as the one that plays, so both hold the same page.
 
 const PLAYERS = ["Strings", "Flute", "Piano", "Organ"];
-const STOP_NAMES = ["10⅔′ for a 32′", "16′", "8′", "4′", "2⅔′", "2′", "1⅗′", "Mixture", "Trumpet"];
+const STOP_NAMES = ["10⅔′ for a 32′", "16′", "8′", "4′", "2⅔′", "2′", "1⅗′", "Mixture", "Trumpet 8′", "Bombarde 32′", "Trombone 16′", "Clarion 4′", "Celeste", "Gallery organ", "Hummingbird 1′"];
+// everything but the celeste, which is for quiet places
+const TUTTI = (1 << 14) - 1 - (1 << 12);
 const KEY_NAMES = ["C-", "C#", "D-", "D#", "E-", "F-", "F#", "G-", "G#", "A-", "A#", "B-"];
 // two rows of letters are two octaves, as in the trackers of 1987
 const TYPED = Object.fromEntries("KeyZ KeyS KeyX KeyD KeyC KeyV KeyG KeyB KeyH KeyN KeyJ KeyM Digit0 . KeyQ Digit2 KeyW Digit3 KeyE KeyR Digit5 KeyT Digit6 KeyY Digit7 KeyU KeyI".split(" ").map((k, i) => [k, i > 12 ? i - 2 : i]));
@@ -81,6 +83,8 @@ class Band {
       this.act(DO.stops, this.drawn() ^ (1 << i), 0);
       this.refresh();
     };
+    $("tutti").onclick = () => (this.act(DO.stops, TUTTI, 0), this.refresh());
+    $("small").onclick = () => (this.act(DO.stops, 0b1100, 0), this.refresh());
     $("aloneStops").onchange = () => (this.act(DO.stops, this.drawn(), +$("aloneStops").checked), this.refresh());
     $("tempo").oninput = () => (this.act(DO.tempo, number("tempo")), this.numbers());
     $("hall").oninput = () => (this.act(DO.room, number("hall") / 100), this.numbers());

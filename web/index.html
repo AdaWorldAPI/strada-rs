@@ -23,7 +23,7 @@ button:disabled { opacity: .6; cursor: progress; }
 h1 { margin: 0; font-size: clamp(54px, 11vw, 150px); line-height: .9; letter-spacing: -.02em; }
 #title p { margin: 0; max-width: 46ch; color: var(--soft); font-size: 17px; }
 #title div { display: flex; flex-wrap: wrap; gap: 10px; }
-#title .first { background: var(--ink); color: var(--night); border-color: var(--ink); }
+#title .first, #tutti { background: var(--ink); color: var(--night); border-color: var(--ink); }
 #bar { position: fixed; inset: auto 0 0; display: grid; gap: 10px; padding: 40px clamp(14px, 3vw, 36px) 16px; background: linear-gradient(transparent, rgb(7 10 18 / .8)); pointer-events: none; }
 #bar { max-height: 100dvh; overflow-y: auto; }
 #bar > * { pointer-events: auto; }
@@ -213,7 +213,11 @@ option { background: var(--night); }
     </div>
     <div data-of="organ" hidden>
       <div id="stops" class="row" role="group" aria-label="Organ stops"></div>
-      <label class="row"><input type="checkbox" id="aloneStops"> Draw them one by one through the piece</label>
+      <div class="row">
+        <button type="button" id="tutti" class="first">Full organ</button>
+        <button type="button" id="small">Only 8′ and 4′</button>
+        <label class="row"><input type="checkbox" id="aloneStops"> Let the organist change them</label>
+      </div>
       <p>The first stop is a fifth above the 16′. Together they make you hear a 32′ pipe that is not there.</p>
     </div>
     <div data-of="tracker" hidden>
