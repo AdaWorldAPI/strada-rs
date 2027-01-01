@@ -130,7 +130,7 @@ class Desk {
     this.tab?.getTracks().forEach((t) => t.stop());
     this.tabNodes?.forEach((n) => n.disconnect());
     this.sound.stop();
-    this.node = this.student = this.tab = this.tabNodes = this.tape = this.lanes = this.writes = this.lesson = null;
+    this.node = this.student = this.tab = this.tabNodes = this.tape = this.lanes = this.writes = this.lesson = this.word = null;
     this.done = 0;
   }
   // somebody else's tab, heard as it plays; nothing is kept unless she is asked to learn
@@ -173,7 +173,15 @@ class Desk {
       if (this.lesson.length >= 60000) this.learnTab(); // ten minutes, as for a file
     };
     // whoever ends the share while she is learning has shown her enough
-    media.getAudioTracks()[0].addEventListener("ended", () => this.lesson?.length >= 300 && this.learnTab());
+    media.getAudioTracks()[0].addEventListener("ended", () => {
+      if (this.tab !== media) return;
+      if (this.lesson?.length >= 300) return this.learnTab();
+      const word = this.lesson ? "The share ended before there was enough to learn from." : "The share has ended.";
+      this.eject();
+      this.word = word;
+      this.name = "Your own music";
+      this.onready?.();
+    });
   }
   // Learn from the tab. The first call begins to hold its sound in memory, the second
   // ends the share and has the notes found. Then the sound is gone: what stays are the
@@ -538,7 +546,7 @@ class Monitor {
     g.font = `${13 * dpr}px "Avenir Next", "Segoe UI", sans-serif`;
     if (!desk.lanes) {
       g.fillStyle = "#b9b0a2";
-      const text = desk.lesson ? `She has heard ${Math.floor(desk.lesson.length / 100)} s of it` : desk.tab ? "A tab can be seen in the water. Let her learn from it, or load a file." : desk.done < 0 ? "This recording could not be followed." : `Finding the violin: ${Math.round(100 * (desk.done || 0))} %`;
+      const text = desk.word ? desk.word : desk.lesson ? `She has heard ${Math.floor(desk.lesson.length / 100)} s of it` : desk.tab ? "A tab can be seen in the water. Let her learn from it, or load a file." : desk.done < 0 ? "This recording could not be followed." : `Finding the violin: ${Math.round(100 * (desk.done || 0))} %`;
       g.fillText(text, 14 * dpr, H / 2);
       return;
     }

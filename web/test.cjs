@@ -281,6 +281,12 @@ const tests = {
       await $("tab").onclick();
     });
     assert(await page.evaluate(() => !!desk.tab && !desk.lesson));
+    // a share that ends too early leaves no button behind that can do nothing
+    await page.evaluate(() => $("teach").onclick());
+    await page.evaluate(() => share.getTracks().forEach((t) => (t.stop(), t.dispatchEvent(new Event("ended")))));
+    await page.waitForFunction(() => $("teach").hidden, null, { timeout: 10000 });
+    assert(await page.evaluate(() => !desk.tab && !desk.lesson && /before there was enough/.test(desk.word)));
+    await page.evaluate(() => $("tab").onclick());
     await page.waitForFunction(() => !$("teach").hidden, null, { timeout: 10000 });
     await page.evaluate(() => $("teach").onclick());
     await page.waitForFunction(() => desk.lesson.length > 700, null, { timeout: 60000 });
