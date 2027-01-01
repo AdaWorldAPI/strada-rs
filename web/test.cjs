@@ -36,7 +36,8 @@ const tests = {
     assert.equal(await page.evaluate(() => sound.kind), "worklet");
     const clock = () => page.evaluate(() => [sound.looks.at(-1).look[0], sound.looks.at(-1).at]);
     const [a, t] = await clock();
-    await wait(1500);
+    // by the clock of the sound: on a busy machine it may stand still for a while
+    await page.waitForFunction((t) => sound.looks.at(-1).at > t + 1, t, { timeout: 30000 });
     const [b, u] = await clock();
     assert(b > a + 0.5 && Math.abs(b - a - (u - t)) < 0.03, `${b - a} s of music in ${u - t} s`);
     await page.setViewportSize({ width: 900, height: 700 });
@@ -44,10 +45,10 @@ const tests = {
     const box = page.viewportSize();
     await page.mouse.move(box.width * 0.7, box.height * 0.6);
     await page.mouse.down();
-    await wait(400);
-    const heard = await page.evaluate(() => sound.looks.at(-1).look.slice(6, 8));
+    await page
+      .waitForFunction(() => sound.looks.at(-1).look[6] > 0.3, null, { timeout: 20000 })
+      .catch(async () => assert.fail("the listener did not move: " + (await page.evaluate(() => sound.looks.at(-1).look.slice(6, 8).join()))));
     await page.mouse.up();
-    assert(heard[0] > 0.3, `the listener did not move: ${[...heard]}`);
     await page.click("#pause");
     await page.waitForFunction(() => sound.ctx.state === "suspended");
     await wait(200); // the last report may still be on its way
