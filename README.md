@@ -5,7 +5,7 @@ writes. The water shows the field they make.
 
 ![Four frames: the old machine, two openings, the circle that stays open, and the game on the water](docs/img/strada.jpg)
 
-`dist/strada.html` is the whole thing in one offline file of 994 KiB: instrument,
+`dist/strada.html` is the whole thing in one offline file of 1 MiB: instrument,
 score, picture and a playable 6502 game. Nothing in it is recorded.
 
 ![A recording on the desk: its line in cyan, Strada's string in gold, the movement of her bow below](docs/img/desk.jpg)

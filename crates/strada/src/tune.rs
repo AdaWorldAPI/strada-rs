@@ -327,23 +327,23 @@ pub fn unclosed_circle(fifths: Fifths) -> Tune {
     const WIDE: &[f64] = &[1.0, 6.0 / 5.0, 4.0 / 3.0, 3.0 / 2.0, 9.0 / 5.0, 2.0, 12.0 / 5.0, 8.0 / 3.0];
     const TURN: &[f64] = &[1.0, 9.0 / 8.0];
     let t = ACTS[6];
-    lines.push(Line::new(0, sing, t + 40, &[(up(7), 90, 10), (up(3), 45, 9), (up(2), -35, 9), (up(0), -60, 10)]));
-    lines.push(Line::new(0, run(RISE), t + 280, &[(up(0), 110, 10)]));
+    lines.push(Line::new(0, sing, t + 40, &[(up(7), 90, 12), (up(3), 45, 11), (up(2), -35, 11), (up(0), -60, 12)]));
+    lines.push(Line::new(0, run(RISE), t + 280, &[(up(0), 110, 12)]));
     lines.push(Line::new(
         0,
         sing,
         t + 395,
-        &[(up(14), 30, 10), (up(15), -25, 10), (up(12), -60, 10), (up(10), -45, 9)],
+        &[(up(14), 30, 12), (up(15), -25, 12), (up(12), -60, 12), (up(10), -45, 11)],
     ));
-    lines.push(Line::new(0, run(RISE), t + 565, &[(up(7), 125, 11)]));
-    lines.push(Line::new(0, sing, t + 695, &[(up(17), 40, 11), (up(15), -30, 10), (up(14), -25, 10)]));
-    lines.push(Line::new(0, run(TURN), t + 795, &[(up(12), 75, 10)]));
-    lines.push(Line::new(0, run(WIDE), t + 880, &[(up(7), 110, 10)]));
-    lines.push(Line::new(0, sing, t + 1000, &[(up(24), 150, 9)]));
+    lines.push(Line::new(0, run(RISE), t + 565, &[(up(7), 125, 13)]));
+    lines.push(Line::new(0, sing, t + 695, &[(up(17), 40, 13), (up(15), -30, 12), (up(14), -25, 12)]));
+    lines.push(Line::new(0, run(TURN), t + 795, &[(up(12), 75, 12)]));
+    lines.push(Line::new(0, run(WIDE), t + 880, &[(up(7), 110, 12)]));
+    lines.push(Line::new(0, sing, t + 1000, &[(up(24), 150, 11)]));
     // two who hold their breath below
     let breath = Instrument { ad: 0x9A, release: 11, vibrato: [0.0; 3], ..SAW };
-    lines.push(Line::new(1, breath, t + 20, &[(up(-5), 330, 4), (up(-2), 220, 4), (up(-5), 560, 4)]));
-    lines.push(Line::new(2, breath, t + 20, &[(up(-12), 550, 4), (up(-7), 200, 4), (up(-12), 360, 4)]));
+    lines.push(Line::new(1, breath, t + 20, &[(up(-5), 330, 6), (up(-2), 220, 6), (up(-5), 560, 6)]));
+    lines.push(Line::new(2, breath, t + 20, &[(up(-12), 550, 6), (up(-7), 200, 6), (up(-12), 360, 6)]));
     // VIII. The chip and an orchestra make their home where the circle has arrived.
     let ([solo, deep, high], [own, low, top]) = finale(ACTS[7], back, fifths);
     lines.extend(solo);

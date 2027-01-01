@@ -133,6 +133,8 @@ const tests = {
     await page.click('#title [data-go="game"]');
     await page.evaluate(() => (($("machine").value = 100), $("machine").oninput()));
     await page.waitForFunction(() => sound.ms() > 2500, null, { timeout: 90000 });
+    // the clock runs on while a busy page stands still; its notes come when it is back
+    await page.waitForFunction(() => sound.looks.some((l) => l.look[21] > 0.01) && sound.looks.at(-1).look[20] > 200, null, { timeout: 20000 }).catch(() => {});
     const r = await page.evaluate(() => ({ slips: sound.looks.at(-1).look[20], loud: Math.max(...sound.looks.map((l) => l.look[21])) }));
     assert(r.slips > 200 && r.loud > 0.01, JSON.stringify(r));
     // the second violin invents: its bow moves although voice 1 of the game is nobody's solo
@@ -229,6 +231,8 @@ const tests = {
     await page.waitForFunction(() => /not notes of Strada/.test($("trouble").textContent));
     await open(rows, "nobody.noderows");
     await page.waitForFunction(() => desk?.kept && desk.place() > 4, null, { timeout: 30000 });
+    // four seconds of what she played, not of a clock that ran on while the page stood still
+    await page.waitForFunction(() => desk.played.filter((p) => p[0] > 60 && p[6] > 0).length > 200 && desk.look[72] + desk.look[73] > 0.005, null, { timeout: 20000 }).catch(() => {});
     const r = await page.evaluate(() => {
       const near = (a, b) => Math.abs(1200 * Math.log2(a / b)) < 60;
       const line = [440, 494, 523, 659, 587, 440, 392, 330];

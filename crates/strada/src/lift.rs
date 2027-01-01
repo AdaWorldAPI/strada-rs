@@ -328,7 +328,8 @@ fn strokes(sung: &mut [Sung]) {
         // rising now, and out of a real valley
         let rises = t > 0 && level[t] > level[t - 1];
         let set = rises && peak - dip > if leap { 5.0 } else { 7.0 };
-        if fresh || set && t as i64 - last >= 9 {
+        // a stroke that has just begun still swells, and without a new pitch that is no other
+        if fresh || set && t as i64 - last >= if leap { 9 } else { 13 } {
             sung[t].stroke = true;
             last = t as i64;
         }

@@ -56,6 +56,32 @@ impl Default for Touch {
     }
 }
 
+/// Semitones above A1 that a hand keeps apart.
+const TONES: usize = 72;
+/// By how much the bow weighs more at the frog, and less at the tip.
+const FROG: f64 = 0.10;
+
+/// How far above the edge a hand stays.
+const CLEAR: f64 = 1.18;
+
+/// What a hand knows about tones it has played, by bow direction.
+#[derive(Clone, Debug)]
+struct Muscle {
+    found: [[f64; 2]; TONES],
+    /// The force at which a tone broke loose.
+    edge: [[f64; 2]; TONES],
+    now: f64,
+    tone: usize,
+    since: u64,
+    felt: u64,
+}
+
+impl Default for Muscle {
+    fn default() -> Self {
+        Muscle { found: [[1.0; 2]; TONES], edge: [[0.0; 2]; TONES], now: 1.0, tone: 0, since: 0, felt: 0 }
+    }
+}
+
 /// A later movement of one joint.
 #[derive(Clone, Copy, Debug)]
 struct Plan {
@@ -96,6 +122,11 @@ pub struct Bowing {
     plans: Vec<Plan>,
     pushing: f64,
     gave: u64,
+    /// What it has learnt, see [`Bowing::ease`].
+    knows: Muscle,
+    /// Whether it learns, and feels the weight of its bow. Without, every tone gets the
+    /// same force for its speed.
+    pub learns: bool,
     string: f64,
     /// The string this player stays on, or the one that suits the pitch.
     pub on: Option<OneString>,
@@ -112,6 +143,8 @@ pub enum Size {
     /// From G3.
     #[default]
     Violin,
+    /// From C3.
+    Viola,
     /// From C2.
     Cello,
 }
@@ -123,6 +156,7 @@ impl Size {
     pub fn playable(self, hz: f64) -> f64 {
         let lowest = match self {
             Size::Violin => 190.0,
+            Size::Viola => 126.8,
             Size::Cello => 63.4,
         };
         hz * 2f64.powf((lowest / hz.max(1.0)).log2().ceil().max(0.0))
@@ -132,6 +166,12 @@ impl Size {
     pub fn string(self, hz: f64) -> f64 {
         match self {
             Size::Violin => string_weight(hz),
+            Size::Viola => match hz {
+                f if f < 194.0 => 0.52,
+                f if f < 291.0 => 0.44,
+                f if f < 437.0 => 0.39,
+                _ => 0.35,
+            },
             Size::Cello => match hz {
                 f if f < 97.0 => 1.1,
                 f if f < 146.0 => 0.9,
@@ -194,6 +234,8 @@ impl Bowing {
             plans: Vec::new(),
             pushing: 0.0,
             gave: 0,
+            knows: Muscle::default(),
+            learns: true,
             string: 0.37,
             on: None,
             drift: [Drift::new(0.5, 0.05), Drift::new(0.06, 0.03), Drift::new(0.5, 1.6 / 1200.0)],
@@ -205,6 +247,40 @@ impl Bowing {
 
     fn plan(&mut self, after: u64, limb: Joint, value: f64, rise: f64) {
         self.plans.push(Plan { at: self.ms + after, limb, value, rise });
+    }
+
+    /// How much of the usual force this note needs here, learnt while it sounds.
+    ///
+    /// A string locks into one standing wave just above the lightest bow that still holds
+    /// it. So as long as it slips once a period the hand gives way a little, and presses
+    /// again when it breaks loose twice; too heavy, it slips too rarely and the hand gives
+    /// way at once. What it found it remembers, for this tone and this direction: a bow is
+    /// heavier at the frog, where a down stroke begins, than at the tip.
+    fn ease(&mut self, hz: f64, slips: u64) -> f64 {
+        let tone = ((12.0 * (hz / 55.0).log2()).round().clamp(0.0, TONES as f64 - 1.0)) as usize;
+        let way = usize::from(self.dir > 0.0);
+        let m = &mut self.knows;
+        let held = self.gate && self.ms > self.stroke + 120;
+        if !held || tone != m.tone {
+            (m.tone, m.since, m.felt) = (tone, self.ms, slips);
+        }
+        let periods = (self.ms - m.since) as f64 * 1e-3 * hz;
+        if periods >= 10.0 {
+            let once = (slips - m.felt) as f64 / periods;
+            let (known, edge) = (&mut m.found[tone][way], &mut m.edge[tone][way]);
+            if once > 1.07 {
+                // over the edge: from now on it stays clear of this place
+                *edge = edge.max(*known);
+                *known = (*known * 1.10).max(CLEAR * *edge).min(1.3);
+            } else if once < 0.93 {
+                *known *= 0.94;
+            } else {
+                *known = (*known * 0.985).max(CLEAR * *edge).max(0.55).min(*known);
+            }
+            (m.since, m.felt) = (self.ms, slips);
+        }
+        m.now += 0.03 * (m.found[tone][way] - m.now);
+        m.now
     }
 
     /// A new stroke. `spoken` is false for a turn in the middle of a note, which
@@ -302,7 +378,11 @@ impl Bowing {
         let wish = (env.min(sustain) + 0.3 * (env - sustain).max(0.0)) * regs.volume();
         // before the stroke speaks the weight is already there
         // heavier strings answer later
-        let slow = if self.size == Size::Cello { 1.8 } else { 1.0 };
+        let slow = match self.size {
+            Size::Violin => 1.0,
+            Size::Viola => 1.25,
+            Size::Cello => 1.8,
+        };
         self.level.go(wish, slow * if self.ms < self.stroke { 0.008 } else { 0.035 });
         let level = self.level.step().max(0.0);
         // about 20 dB from a whisper to full force, and a real end at the bottom
@@ -356,7 +436,13 @@ impl Bowing {
         }
         self.string += 0.12 * (self.on.map_or_else(|| self.size.string(hz), |s| s.weight) - self.string);
         let paced = drawn.abs().max(0.6 * pace);
-        let press = weight * flowing_force(hz, self.string, paced, contact) * (1.0 + self.pushing);
+        let knows = if self.learns { self.ease(hz, slips) } else { 1.0 };
+        // the bow's own weight: at the frog with the arm, at the tip against it
+        let along = (self.used / HAIR).clamp(0.0, 1.0);
+        let frog = if self.dir > 0.0 { 1.0 - 2.0 * along } else { 2.0 * along - 1.0 };
+        let own = if self.learns { FROG * frog } else { 0.0 };
+        let press =
+            knows * (1.0 + own) * weight * flowing_force(hz, self.string, paced, contact) * (1.0 + self.pushing);
         self.ms += 1;
         BowFrame {
             pitch_hz: hz as f32,
@@ -441,10 +527,50 @@ mod tests {
     }
 
     #[test]
+    fn a_hand_learns_how_little_a_tone_needs() {
+        // one long tone, twice: pressed as always, and with a hand that learns
+        let hold = |learns: bool| {
+            let mut regs = Registers::default();
+            let mut hand = Bowing::new(Clock::Pal, 0, 11);
+            hand.learns = learns;
+            let word = Clock::Pal.word(415.0);
+            for (r, v) in [(0, word as u8), (1, (word >> 8) as u8), (5, 0x19), (6, 0xA8), (24, 15), (4, 0x21)] {
+                regs.store(r, v);
+            }
+            let preset = ViolinPreset { room: 0.0, f_holes: 0.0, open_strings: 0.0, ..ViolinPreset::golden() };
+            let mut violin = Violin::new(&preset, 3);
+            let mut out = [[0.0; 2]; FRAME];
+            let (mut force, mut slips) = (0.0, 0);
+            for ms in 0..5_000 {
+                let frame = hand.step(&regs, violin.slips(), &Touch { sway: 0.0, ..Touch::default() }, None);
+                violin.render(frame, &mut out);
+                if ms == 4_000 {
+                    slips = violin.slips();
+                }
+                if ms >= 4_000 {
+                    force += f64::from(frame.force) / 1_000.0;
+                }
+            }
+            (force, (violin.slips() - slips) as f64 / 415.0, hand.knows.found)
+        };
+        let (pressed, learnt) = (hold(false), hold(true));
+        assert!(learnt.0 < 0.9 * pressed.0, "{} N after {} N", learnt.0, pressed.0);
+        assert!((learnt.1 - 1.0).abs() < 0.05, "and still one slip a period: {}", learnt.1);
+        // it knows this tone now, and nothing about the others
+        assert!(pressed.2.iter().flatten().all(|f| *f == 1.0));
+        assert!((1..3).contains(&learnt.2.iter().filter(|f| **f != [1.0; 2]).count()));
+    }
+
+    #[test]
     fn a_violin_plays_no_bass() {
-        for (hz, violin, cello) in [(55.0, 220.0, 110.0), (98.0, 196.0, 98.0), (440.0, 440.0, 440.0)] {
-            let got = [Size::Violin, Size::Cello].map(|s| s.playable(hz));
-            assert!((got[0] - violin).abs() < 1e-9 && (got[1] - cello).abs() < 1e-9, "{hz} {got:?}");
+        for (hz, violin, viola, cello) in [
+            (55.0, 220.0, 220.0, 110.0),
+            (98.0, 196.0, 196.0, 98.0),
+            (131.0, 262.0, 131.0, 131.0),
+            (440.0, 440.0, 440.0, 440.0),
+        ] {
+            let got = [Size::Violin, Size::Viola, Size::Cello].map(|s| s.playable(hz));
+            assert!(got.iter().zip([violin, viola, cello]).all(|(a, b)| (a - b).abs() < 1e-9), "{hz} {got:?}");
         }
     }
 }

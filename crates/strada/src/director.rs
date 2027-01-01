@@ -77,7 +77,7 @@ pub enum Action {
     Release,
     /// Levels of chip, wood and bow.
     Levels,
-    /// Which body (0 golden, 1 earthy, 2 locked, more: golden with so many resonances) and how much rosin.
+    /// Which body (0 golden, 1 earthy, 2 locked, 3 rooted, more: golden with so many resonances) and how much rosin.
     Body,
     /// Factors on bow force and speed, shift of the contact point.
     Touch,
@@ -168,6 +168,15 @@ impl Director {
             // the game's third voice goes down to 55 Hz
             stage.hand_over(2, Size::Cello);
         }
+        if matches!(piece, Piece::Circle | Piece::Closed) {
+            // the chip's bass lies where a viola has its dark strings
+            stage.hand_over(2, Size::Viola);
+        }
+        if matches!(piece, Piece::State(_)) {
+            // these were liked as they are
+            stage.rebuild(Body::Golden, 1.0);
+            stage.learns = false;
+        }
         let length = tune.map_or(u64::MAX, |t| (t.seconds() * 1000.0) as u64);
         Director { stage, piece, held: Held::default(), length }
     }
@@ -215,6 +224,7 @@ impl Director {
                     0 => Body::Golden,
                     1 => Body::Earthy,
                     2 => Body::Locked,
+                    3 => Body::Rooted,
                     n => Body::Few(n),
                 };
                 self.stage.rebuild(body, b.clamp(0.0, 3.0));
@@ -315,6 +325,15 @@ impl Director {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_states_keep_their_violins_also_after_a_jump() {
+        let mut d = Director::new(Piece::State(0), 7);
+        d.jump(3_000);
+        assert!(d.stage.body() == Body::Golden && !d.stage.learns);
+        let d = Director::new(Piece::Circle, 7);
+        assert!(d.stage.body() == Body::Rooted && d.stage.learns);
+    }
 
     type Deed = (u64, usize, [f64; 3]);
 

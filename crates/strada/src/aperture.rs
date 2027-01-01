@@ -65,13 +65,13 @@ impl Air {
     pub fn of(preset: &ViolinPreset) -> Self {
         let deep = |f: f64| f / preset.size;
         Air([
-            Biquad::low(deep(273.0), 6.0, -0.13),
-            Biquad::band(deep(468.0), 16.0, 0.30),
-            Biquad::band(deep(1035.0), 14.0, 1.0),
-            Biquad::band(deep(1290.0), 14.0, 0.95),
-            Biquad::band(deep(1610.0), 14.0, 0.75),
-            Biquad::band(deep(1890.0), 14.0, 0.65),
-            Biquad::band(deep(2450.0), 5.0, 0.55),
+            Biquad::low(deep(273.0), 6.0, -0.13 * preset.f_holes),
+            Biquad::band(deep(468.0), 16.0, 0.30 * preset.f_holes),
+            Biquad::band(deep(1035.0), 14.0, 1.0 * preset.f_holes),
+            Biquad::band(deep(1290.0), 14.0, 0.95 * preset.f_holes),
+            Biquad::band(deep(1610.0), 14.0, 0.75 * preset.f_holes),
+            Biquad::band(deep(1890.0), 14.0, 0.65 * preset.f_holes),
+            Biquad::band(deep(2450.0), 5.0, 0.55 * preset.f_holes),
         ])
     }
 

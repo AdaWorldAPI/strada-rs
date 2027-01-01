@@ -528,7 +528,7 @@ function release() {
   const other = closed;
   closed = false;
   sound.act(DO.release, 0, 0, 0);
-  sound.act(DO.body, 0, 1, 0);
+  sound.act(DO.body, mode === "state" ? 0 : 3, 1, 0);
   if (other) play(mode, sound.ms());
 }
 $("invent").onchange = invent;

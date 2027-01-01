@@ -47,6 +47,47 @@ the hair and the string's losses do is the difference between the last two rows.
 The body is linear. Crossfading the two outputs is therefore the same as crossfading
 the two forces at the bridge, except that the bowed string also feels the body move.
 
+## The edge of a standing wave
+
+Everything here was asked for by ear and then measured.
+
+**More hair did not help.** With the hair rougher and its rubbing three times as loud,
+noise above 3 kHz rose by 9 dB and the overtones did not change at all. Twice as tight a
+hair, tried inside ndarray: over eight players −1.4 ± 1.5 points of notes that slip once a
+period, three times −3.8 ± 1.3. A first try with one player had promised 26 points; that
+was chance. A rosin that holds a quarter harder: −6.4 ± 1.9. None of this was kept.
+
+**Where the wave locks** (`cargo run --release --example edge`, force against what ndarray
+calls flowing). A tone repeats itself best just above the lightest bow that still holds
+the string, 3 to 4 dB better than with the force used until now, and worst when pressed.
+So the hand eases off while the string slips once a period and presses again when it
+breaks loose twice. It remembers this per semitone, for up and down bow apart, and stays
+18 % above the place where it broke. The bow weighs 10 % more at the frog and less at the
+tip, a guess. What it gains in a real line, four players, misses against the period four
+turns later (`--example settle`):
+
+| | pressed | learnt |
+|---|---|---|
+| lark, first violin | −19.2 ± 0.1 dB | −21.0 ± 0.1 dB |
+| its weakest tenth | −13.8 ± 0.2 dB | −16.2 ± 0.2 dB |
+| canon, third player | −21.3 ± 0.2 dB | −22.2 ± 0.2 dB |
+| once a period, a state | 99 ± 0 % | 92 ± 3 % |
+
+The last row is the price: it strays over the edge now and then. The states were liked as
+they were, so there the old hand and the golden violin stay. The solo draws its bow faster
+than before, as in the states, and came to −21.6 dB with 95 %.
+
+**The body.** Once the string is locked its overtones are given; what is heard of them is
+up to the wood. ndarray's golden violin on earthy ground, with the low resonances made
+broad (one at 533 Hz made a single C roar by 8 dB), a hill an octave wide around 2.7 kHz,
+and a third more air through the openings. Against the golden one the overtones from the
+fourth on are 2 to 4 dB stronger on three of four strings, and a scale of 31 semitones is
+as even (3.8 against 4.0 dB).
+
+**A viola** plays the third part of the circle. Its box is too small for its tuning, a
+fourth deeper than a violin's under strings a fifth deeper, and it has a broad hill near
+1 kHz. Made by rule, not fitted to an instrument.
+
 ## Two openings
 
 **What the engine knows.** The air in ndarray's violin is one signal. The far ear

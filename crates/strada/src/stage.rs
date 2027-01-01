@@ -23,8 +23,10 @@ use ndarray::hpc::audio::bowed::{BowFrame, ModeRow, Rotation, Violin, ViolinPres
 /// Which wood.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Body {
-    /// ndarray's approved golden body, resonances turning by the golden ratio.
+    /// ndarray's golden violin on earthy ground, see [`rooted`].
     #[default]
+    Rooted,
+    /// ndarray's approved golden body, resonances turning by the golden ratio.
     Golden,
     /// The earthier body.
     Earthy,
@@ -59,6 +61,7 @@ impl Body {
 
     fn whole(self) -> ViolinPreset {
         match self {
+            Body::Rooted => rooted(ViolinPreset::golden_earth()),
             Body::Golden => ViolinPreset::golden(),
             Body::Earthy => ViolinPreset::earthy(),
             Body::Locked => ViolinPreset { rotation: Rotation::Locked, ..ViolinPreset::golden() },
@@ -69,6 +72,51 @@ impl Body {
         }
     }
 }
+
+/// More wood and more overtones.
+///
+/// The low resonances of the box radiate stronger. They are made broad and none may stand
+/// out: one of the earthy body, at 533 Hz and as narrow as 10, made a single C roar.
+/// Between 1.8 and 4 kHz the bridge carries more, as on a real violin: once the string
+/// swings in one standing wave its overtones are given, and what is heard of them is up to
+/// the body. More air moves through the openings. Rosin is heard no more than before: it is there to hold.
+pub fn rooted(mut p: ViolinPreset) -> ViolinPreset {
+    const BROAD: f64 = 18.0;
+    for m in &mut p.modes {
+        let f = m[0] * p.size;
+        if f < 620.0 {
+            let tall = if f < 500.0 { 0.030 } else { 0.018 };
+            m[1] = m[1].min(BROAD);
+            m[3] *= (tall / (m[2] * m[3]).abs()).min(1.0);
+        }
+        // a hill around 2.7 kHz, an octave wide
+        let hill = (-(f / 2700.0).log2().powi(2) / 0.18).exp();
+        m[3] *= match f {
+            f if f < 350.0 => 1.45,
+            f if f < 620.0 => 1.05,
+            _ => 0.8,
+        } * (1.0 + 1.6 * hill);
+    }
+    p.f_holes *= 1.35;
+    p
+}
+
+/// A viola, C3 G3 D4 A4. A box a fifth deeper than a violin's would be half as long
+/// again and nobody could hold it, so its resonances lie only a fourth or less deeper,
+/// under heavier strings. The lowest tones get little from the wood and much from their
+/// overtones, and there it has a throat: a broad hill around 1 kHz. Made by rule and by
+/// ear-like measures, not fitted to an instrument.
+pub fn viola() -> ViolinPreset {
+    const DEEPER: f64 = 1.24;
+    let mut p = rooted(ViolinPreset::golden_earth());
+    for m in &mut p.modes {
+        m[0] /= DEEPER;
+        m[3] *= 1.0 + THROAT * (-(m[0] / 1000.0).log2().powi(2) / 0.12).exp();
+    }
+    ViolinPreset { tuning: [130.81, 196.0, 293.66, 440.0], size: DEEPER, weight: 1.35, dull: 1.4, ..p }
+}
+/// How much its throat adds.
+const THROAT: f64 = 0.9;
 
 /// An instrument without what the stage adds itself.
 fn bare(p: ViolinPreset, rosin: f64) -> ViolinPreset {
@@ -284,6 +332,8 @@ pub struct Stage {
     pub strings: [Option<OneString>; 3],
     /// Two players who phrase and invent, for a machine that cannot.
     pub improviser: Option<Improviser>,
+    /// The hands learn how little force each tone needs, see [`crate::bow::Bowing::learns`].
+    pub learns: bool,
     /// The first player takes the chip's curves for gestures, see [`crate::gesture`].
     pub lark: bool,
     gesture: Gesture,
@@ -314,7 +364,7 @@ impl Stage {
             hand: Bowing::new(clock, v, seed + v as u64),
             violin: Violin::new(&body.preset(1.0), seed + 10 + v as u64),
             wood: Wood::new(&body.preset(1.0)),
-            ears: [(); 2].map(|()| (Air::default(), Sympathy::default())),
+            ears: [(); 2].map(|()| (Air::of(&body.whole()), Sympathy::default())),
             past: [0.0; 17],
             seat: [[0.0; 2]; SEAT + 1],
             frame: BowFrame::rest(220.0),
@@ -348,6 +398,7 @@ impl Stage {
             listens: Listens::default(),
             strings: [None; 3],
             improviser: None,
+            learns: true,
             lark: false,
             gesture: Gesture::new(clock, 0),
             parted: false,
@@ -397,8 +448,8 @@ impl Stage {
         let more = [self.pit.take().map(|p| p.score), self.part.take()].map(|s| s.map(Score::into_writes));
         let parted = self.parted;
         let sizes = [0, 1, 2].map(|v| self.players[v].hand.size);
-        let lark = self.lark;
-        *self = Stage { writes, gain, touch, listens, strings, lark, parted, ..Stage::new(clock, seed) };
+        let (lark, learns) = (self.lark, self.learns);
+        *self = Stage { writes, gain, touch, listens, strings, lark, learns, parted, ..Stage::new(clock, seed) };
         self.rebuild(body, rosin);
         for (v, size) in sizes.into_iter().enumerate().filter(|s| s.1 != Size::Violin) {
             self.hand_over(v, size);
@@ -438,14 +489,16 @@ impl Stage {
     pub fn hand_over(&mut self, v: usize, size: Size) {
         let whole = match size {
             Size::Violin => self.body.whole(),
+            Size::Viola => viola(),
+            Size::Cello if self.body == Body::Rooted => rooted(ViolinPreset::cello()),
             Size::Cello => ViolinPreset::cello(),
         };
-        let preset = bare(whole, self.rosin);
+        let preset = bare(whole.clone(), self.rosin);
         let p = &mut self.players[v];
         p.hand.size = size;
         p.violin = Violin::new(&preset, self.seed + 10 + v as u64);
         p.wood = Wood::new(&preset);
-        p.ears = [(); 2].map(|()| (Air::of(&preset), Sympathy::of(&preset)));
+        p.ears = [(); 2].map(|()| (Air::of(&whole), Sympathy::of(&preset)));
     }
 
     /// Let the players improvise, in a state or as they like, or play what is
@@ -457,6 +510,11 @@ impl Stage {
         if let Some(two) = &mut self.improviser {
             two.feel(state);
         }
+    }
+
+    /// What player `v` alone sent out in the last millisecond.
+    pub fn solo(&self, v: usize) -> &[f64; FRAME] {
+        &self.led[v]
     }
 
     /// Body in use.
@@ -572,6 +630,7 @@ impl Stage {
             };
             let slips = p.violin.slips();
             p.hand.on = self.strings[v];
+            p.hand.learns = self.learns;
             p.frame = p.hand.step(&read[v], slips, &self.touch, heard);
             if let (0, Some((h, limbs))) = (v, &mut self.own) {
                 limbs[0].go(h.hz.max(60.0).log2(), 0.003);
@@ -855,6 +914,45 @@ mod tests {
             last = now;
         }
         assert_eq!(unclosed_circle(Fifths::Pure).frames, ACTS[8]);
+    }
+
+    #[test]
+    fn the_rooted_violin_has_more_hair_and_more_wood_and_still_sings() {
+        use crate::observe::{db, partial, rms};
+        // a held G#4, its noise halfway between the partials and its low wood
+        let hz = 415.3;
+        let z = string_weight(hz);
+        let play = |preset: ViolinPreset| {
+            let mut violin = Violin::new(&bare(preset, 1.0), 3);
+            let bow = BowFrame {
+                pitch_hz: hz as f32,
+                speed: 0.3,
+                force: 1.15 * flowing_force(hz, z, 0.3, 0.11) as f32,
+                contact: 0.11,
+                string: z as f32,
+            };
+            let mut out = [[0.0; 2]; FRAME];
+            let mut x = Vec::new();
+            let mut slips = 0;
+            for ms in 0..1_500 {
+                if ms == 500 {
+                    slips = violin.slips();
+                }
+                violin.render(bow, &mut out);
+                x.extend(out.map(|s| f64::from(s[0])));
+            }
+            let held = &x[24_000..];
+            let noise: f64 = (1..15)
+                .flat_map(|k| [0.35, 0.5, 0.65].map(|d| partial(held, hz * (f64::from(k) + d)).norm().powi(2)))
+                .sum();
+            let first = partial(held, hz).norm();
+            let whole = rms(held);
+            ((violin.slips() - slips) as f64 / hz, db(noise.sqrt() / whole), db(first / whole))
+        };
+        let (old, new) = (play(ViolinPreset::golden()), play(rooted(ViolinPreset::golden_earth())));
+        assert!((new.0 - 1.0).abs() < 0.03, "one slip a period, here {}", new.0);
+        assert!(new.1 > old.1 + 3.0, "hair {} after {}", new.1, old.1);
+        assert!(new.2 > old.2, "first partial {} after {}", new.2, old.2);
     }
 
     #[test]
