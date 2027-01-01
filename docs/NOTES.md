@@ -568,3 +568,32 @@ the controls of the performer-memory contract (EXO-667).
 
 Notation (MIDI, MusicXML) cannot be read yet; a recording can. Also open: PSID and RSID files, lifting arbitrary programs in the browser, double
 stops, measured bridge admittance of a real instrument.
+
+## Can the ripples lead the bow?
+
+The first brief wanted the phase behind the two openings to come back to the hand. So far it
+did not: the ear hears the string before the openings and moves only the finger, and the
+pressure learns from a count of slips inside the model, which nobody can hear.
+
+`ripple.rs` labels 200 ms of held tones by those slips and judges them only by what reaches a
+listener behind the openings, eight tones, ten forces. The phase of partial 1 plus k minus
+k+1 does not change with any delay. Remembered from another player, those phases alone tell a
+clean tone from a broken one 90 times in 100; the loudness of the partials 88, both 92.
+
+`circle_ear.rs` lets that memory move the pressure, on held tones begun too lightly, right and
+too heavily, 168 takes a row, fresh seeds:
+
+| who leads the pressure | too light | right | too heavy | over a fixed hand |
+|---|---|---|---|---|
+| nobody | 70 % | 99 % | 85 % | |
+| slip counter | 93 | 94 | 67 | +0.3 ± 2.4 |
+| ear at the string | 88 | 97 | 78 | +2.8 ± 1.8 |
+| ear behind the openings | 86 | 96 | 81 | +2.8 ± 1.7 |
+| the same, ripples scrambled | 79 | 94 | 78 | −1.2 ± 1.5 |
+
+With ordered ripples the circle closes better than with scrambled ones, +4.0 ± 1.7. The
+openings add nothing of their own: an ear at the string does as well. From a heavy start every
+ear is worse than leaving the hand alone. The pieces do not use this yet.
+
+The string of the model moves sideways only. It cannot roll under the hair, so the shear
+between hair, rosin and string is there only as the give of the hair, not as a wave.
