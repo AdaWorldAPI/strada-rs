@@ -100,14 +100,14 @@ pub extern "C" fn render() -> usize {
 /// Milliseconds played.
 #[unsafe(no_mangle)]
 pub extern "C" fn now() -> f64 {
-    with(|h| h.director.stage.now() as f64)
+    with(|h| h.director.now() as f64)
 }
 
 /// Measurements of this moment. Returns the address of [`look_len`] floats.
 #[unsafe(no_mangle)]
 pub extern "C" fn look() -> usize {
     with(|h| {
-        h.director.stage.look(&mut h.look);
+        h.director.look(&mut h.look);
         h.look.as_ptr() as usize
     })
 }
@@ -128,6 +128,84 @@ pub extern "C" fn act(ordinal: usize, a: f64, b: f64, c: f64) -> bool {
 #[unsafe(no_mangle)]
 pub extern "C" fn tell(cycle: f64, reg: u32, value: u32) {
     with(|h| h.director.write(Write { cycle: cycle as u64, reg: reg as u8, value: value as u8 }));
+}
+
+thread_local! {
+    static FILE: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    static BAND: RefCell<[f32; 18]> = const { RefCell::new([0.0; 18]) };
+    static CONCERT_NAMES: RefCell<String> = const { RefCell::new(String::new()) };
+}
+
+/// Room for a MIDI file of `n` bytes. Returns where to put it.
+#[unsafe(no_mangle)]
+pub extern "C" fn midi_room(n: usize) -> usize {
+    FILE.replace(vec![0; n]);
+    FILE.with_borrow(|f| f.as_ptr() as usize)
+}
+
+/// Put the file on the band's stand. Nothing happens if it is none.
+#[unsafe(no_mangle)]
+pub extern "C" fn midi() -> bool {
+    let score = strada::score::read(&FILE.take());
+    with(|h| match (h.director.band(), &score) {
+        (Some(band), Some(score)) => {
+            band.stand(score);
+            true
+        }
+        _ => false,
+    })
+}
+
+/// Address of the band's notes: [`page_lines`] lines of [`page_steps`] bytes.
+#[unsafe(no_mangle)]
+pub extern "C" fn page_at() -> usize {
+    with(|h| h.director.band().map_or(0, |b| b.page().as_ptr() as usize))
+}
+
+/// Lines of the page.
+#[unsafe(no_mangle)]
+pub extern "C" fn page_lines() -> usize {
+    strada::band::LINES
+}
+
+/// Steps of a line.
+#[unsafe(no_mangle)]
+pub extern "C" fn page_steps() -> usize {
+    strada::band::STEPS
+}
+
+/// How the band plays: first step, the one after the last, steps of silence, steps in a
+/// beat, beats a minute, how many times faster at the end, four levels, four parts, the
+/// stops, whether they are drawn by themselves, the room from 0 to 1 and its seconds.
+#[unsafe(no_mangle)]
+pub extern "C" fn page_state() -> usize {
+    with(|h| {
+        let Some(b) = h.director.band() else { return };
+        let ([from, to, rest], [tempo, faster], (stops, alone), p) = (b.round(), b.pace(), b.drawn(), b.players());
+        let mut s = [0.0; 18];
+        let head = [from as f64, to as f64, rest as f64, b.split() as f64, tempo, faster];
+        s.iter_mut().zip(head).for_each(|(s, v)| *s = v as f32);
+        for (i, (level, part)) in p.into_iter().enumerate() {
+            (s[6 + i], s[10 + i]) = (level as f32, part as f32);
+        }
+        let tail = [f64::from(stops), f64::from(u8::from(alone)), b.size(), b.seconds()];
+        s[14..].iter_mut().zip(tail).for_each(|(s, v)| *s = v as f32);
+        BAND.set(s);
+    });
+    BAND.with_borrow(|b| b.as_ptr() as usize)
+}
+
+/// Length of the concerts' names in UTF-8, a line each.
+#[unsafe(no_mangle)]
+pub extern "C" fn concerts() -> usize {
+    CONCERT_NAMES.set(strada::score::CONCERTS.each_ref().map(|c| c.name).join("\n"));
+    CONCERT_NAMES.with_borrow(String::len)
+}
+
+/// Address of the names.
+#[unsafe(no_mangle)]
+pub extern "C" fn concerts_at() -> usize {
+    CONCERT_NAMES.with_borrow(|n| n.as_ptr() as usize)
 }
 
 /// Ears on somebody else's music.

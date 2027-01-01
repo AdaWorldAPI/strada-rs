@@ -10,6 +10,7 @@
 //! can be seen is measured on the way, before it disappears into the final sound.
 
 pub mod aperture;
+pub mod band;
 pub mod bow;
 pub mod circle;
 pub mod compose;
@@ -34,6 +35,7 @@ pub mod qualia;
 pub mod reader;
 pub mod recall;
 pub mod room;
+pub mod score;
 pub mod sid;
 pub mod stage;
 pub mod stereo;

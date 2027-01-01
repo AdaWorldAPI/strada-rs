@@ -5,13 +5,14 @@
 //! performance and replay it sample by sample. This is the shape of A2UI's
 //! `ActionInvoke` (behaviour by address, never a handler), kept free of its crates.
 
+use crate::band::Band;
 use crate::bow::{D, G, Size};
 use crate::circle::Fifths;
 use crate::compose::compose;
 use crate::ear::Listens;
 use crate::qualia::STATES;
 use crate::sid::{Clock, Write};
-use crate::stage::{Body, Hand, Mix, Stage, circle_lark, circle_mix, circle_parted, circle_pit};
+use crate::stage::{Body, Hand, LOOK, Mix, Stage, circle_lark, circle_mix, circle_parted, circle_pit};
 use crate::tune::{Tune, long_notes, two_tones, unclosed_circle};
 use crate::{FRAME, aperture::Scene};
 
@@ -36,9 +37,14 @@ pub enum Piece {
     StringsClosed,
     /// The piece of one of the musical states.
     State(u8),
+    /// Piano, organ, flute and strings under a sequencer, see [`crate::band`].
+    Band,
 }
 
 impl Piece {
+    /// Number of [`Piece::Band`].
+    pub const BAND: usize = 64;
+
     /// The piece with this number. From 8 on they are those of `qualia::STATES`.
     pub fn at(n: usize) -> Option<Piece> {
         const FIRST: [Piece; 8] = [
@@ -51,6 +57,9 @@ impl Piece {
             Piece::Strings,
             Piece::StringsClosed,
         ];
+        if n == Self::BAND {
+            return Some(Piece::Band);
+        }
         let state = || n.checked_sub(FIRST.len()).filter(|k| *k < STATES.len()).map(|k| Piece::State(k as u8));
         FIRST.get(n).copied().or_else(state)
     }
@@ -64,7 +73,7 @@ impl Piece {
             Piece::Unison => Some(two_tones(Fifths::Tempered, 220.0, 10)),
             Piece::Strings => Some(two_tones(Fifths::Pure, D.open, 14)),
             Piece::StringsClosed => Some(two_tones(Fifths::Tempered, D.open, 14)),
-            Piece::Live => None,
+            Piece::Live | Piece::Band => None,
             Piece::State(k) => Some(compose(STATES.get(usize::from(k))?, seed)),
         }
     }
@@ -110,11 +119,24 @@ pub enum Action {
     /// Whether the first two players phrase and invent (0 or 1), and in which
     /// state of `qualia::STATES`, counted from 1; 0 is none.
     Improvise,
+    /// Write on the sequencer's page: line, step, key (0 silence, 1 goes on).
+    Step,
+    /// A player of the band: who, level, and which part of its notes (0 all, 1 the
+    /// beginning, 2 the rest).
+    Player,
+    /// Organ stops, a bit each; second number not 0 has them drawn bar by bar.
+    Stops,
+    /// Beats a minute.
+    Tempo,
+    /// Steps to repeat: first, one after the last, and silence before they begin again.
+    Span,
+    /// The notes on the stand: a concert of `score::CONCERTS` from 1, or 0, an empty page.
+    Score,
 }
 
 impl Action {
     /// Actions in the order of their addresses.
-    pub const ALL: [Action; 18] = [
+    pub const ALL: [Action; 24] = [
         Action::Release,
         Action::Levels,
         Action::Body,
@@ -133,6 +155,12 @@ impl Action {
         Action::Room,
         Action::Ear,
         Action::Improvise,
+        Action::Step,
+        Action::Player,
+        Action::Stops,
+        Action::Tempo,
+        Action::Span,
+        Action::Score,
     ];
 }
 
@@ -154,6 +182,7 @@ pub struct Director {
     piece: Piece,
     held: Held,
     length: u64,
+    band: Option<Box<Band>>,
 }
 
 impl Director {
@@ -184,7 +213,8 @@ impl Director {
             stage.learns = false;
         }
         let length = tune.map_or(u64::MAX, |t| (t.seconds() * 1000.0) as u64);
-        Director { stage, piece, held: Held::default(), length }
+        let band = (piece == Piece::Band).then(|| Box::new(Band::new(seed)));
+        Director { stage, piece, held: Held::default(), length, band }
     }
 
     /// The milliseconds in which the low strings and the drum of this piece are heard. They
@@ -205,7 +235,28 @@ impl Director {
 
     /// Continue from another place.
     pub fn jump(&mut self, ms: u64) {
+        if let Some(b) = &mut self.band {
+            return b.jump(ms);
+        }
         self.stage.jump(ms.min(self.length));
+    }
+
+    /// Milliseconds played.
+    pub fn now(&self) -> u64 {
+        self.band.as_ref().map_or_else(|| self.stage.now(), |b| b.now())
+    }
+
+    /// The band, if it plays.
+    pub fn band(&mut self) -> Option<&mut Band> {
+        self.band.as_deref_mut()
+    }
+
+    /// Everything the picture needs, see [`Stage::look`].
+    pub fn look(&self, out: &mut [f32; LOOK]) {
+        match &self.band {
+            Some(b) => b.look(out),
+            None => self.stage.look(out),
+        }
     }
 
     /// Carry out the action at address `ordinal`. Unknown addresses and numbers that
@@ -216,6 +267,21 @@ impl Director {
             return false;
         }
         let unit = |v: f64| v.clamp(0.0, 1.0);
+        if let Some(band) = &mut self.band {
+            let [n, m, k] = [a, b, c].map(|v| v.max(0.0) as usize);
+            match action {
+                Action::Step => return band.write(n, m, k.min(255) as u8),
+                Action::Player => band.level(n, b, k),
+                Action::Stops => band.stops(n.min(65_535) as u16, b != 0.0),
+                Action::Tempo => band.tempo(a),
+                Action::Span => band.span(n, m, k),
+                Action::Score if n == 0 => band.clear(),
+                Action::Score => band.concert(n - 1),
+                Action::Room => band.room(a),
+                _ => {}
+            }
+            return true;
+        }
         match action {
             Action::Release => {
                 self.held = Held::default();
@@ -264,6 +330,8 @@ impl Director {
                 self.stage.improvise(a != 0.0, state);
             }
             Action::Room => self.held.room = Some(unit(a)),
+            // for the band alone
+            Action::Step | Action::Player | Action::Stops | Action::Tempo | Action::Span | Action::Score => {}
             Action::Ear => {
                 self.stage.listens = [Listens::Deaf, Listens::Itself, Listens::Another][(a.max(0.0) as usize).min(2)]
             }
@@ -278,6 +346,9 @@ impl Director {
 
     /// Play one millisecond.
     pub fn render(&mut self, out: &mut [[f32; 2]; FRAME]) {
+        if let Some(band) = &mut self.band {
+            return band.render(out);
+        }
         let ms = self.stage.now() as f64;
         let frame = ms * Clock::Pal.hz() / 1000.0 / Clock::Pal.frame() as f64;
         let wide = Scene { spread: 12.0, ..Scene::default() };
@@ -305,7 +376,7 @@ impl Director {
                 scene: Scene { spread: 6.0, ..Scene::default() },
                 ..Mix::CHIP
             },
-            Piece::Live => Mix { bow: [1.0, 0.0, 0.0], chip: [0.0, 0.7, 0.9], scene: wide, ..Mix::CHIP },
+            Piece::Live | Piece::Band => Mix { bow: [1.0, 0.0, 0.0], chip: [0.0, 0.7, 0.9], scene: wide, ..Mix::CHIP },
         };
         let circle = matches!(self.piece, Piece::Circle | Piece::Closed);
         self.stage.lark = circle && circle_lark(frame);

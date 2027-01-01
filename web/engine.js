@@ -11,6 +11,12 @@ function engine(binary) {
     // one command: a start, an action with its address, a tape, a bow arm's memory, or bytes for the chip
     obey(c) {
       if (c.start) return w.start(...c.start);
+      // a MIDI file for the band
+      if (c.midi) {
+        const at = w.midi_room(c.midi.length); // may move the memory, so first
+        new Uint8Array(w.memory.buffer, at, c.midi.length).set(c.midi);
+        return w.midi();
+      }
       if (c.act) return w.act(...c.act);
       // what the bow arm of the first player learnt before
       if (c.hand) {
@@ -63,6 +69,7 @@ function workletMain() {
             const at = this.e.now();
             const ok = this.e.obey(data);
             if (data.act && ok) this.port.postMessage({ acted: [at, ...data.act] });
+            if (data.midi && ok) this.port.postMessage({ acted: [at, data.midi] });
             if (data.start) this.port.postMessage({ length: ok, id: data.id });
           }
         };
@@ -191,7 +198,7 @@ function workerMain() {
         r = new Float32Array(48);
       let d = 0;
       for (let i = 0; i < ms; i++) {
-        while (d < deeds.length && deeds[d][0] <= e.now()) e.obey({ act: deeds[d++].slice(1) });
+        while (d < deeds.length && deeds[d][0] <= e.now()) e.obey(again(deeds[d++]));
         e.render(l, r, 0);
         for (let k = 0; k < 48; k++) {
           pcm[96 * i + 2 * k] = l[k] * 32767;
@@ -205,12 +212,18 @@ function workerMain() {
       const at = e.now(),
         ok = e.obey(data);
       if (data.act && ok) postMessage({ acted: [at, ...data.act] });
+      if (data.midi && ok) postMessage({ acted: [at, data.midi] });
       if (data.start) postMessage({ length: ok, id: data.id });
     }
   };
 }
 
-const source = (main) => [engine, main, main.name + "()"].join("\n");
+// a deed is a moment and an action, or a moment and a file
+function again(deed) {
+  return deed[1] instanceof Uint8Array ? { midi: deed[1] } : { act: deed.slice(1) };
+}
+
+const source = (main) => [engine, again, main, main.name + "()"].join("\n");
 const script = (main) => URL.createObjectURL(new Blob([source(main)], { type: "text/javascript" }));
 
 class Sound {
@@ -259,7 +272,11 @@ class Sound {
     this.worker.postMessage({ binary: this.binary });
     this.worker.onmessage = ({ data }) => this.hear(data);
     setInterval(() => this.ctx.state === "running" && this.pump(), 25);
-    if (this.playing) this.start(this.piece, this.seed, Math.max(0, this.ms() | 0));
+    if (!this.playing) return;
+    // the band has no score of its own: what it was told is told again
+    const deeds = this.piece === PIECE.band ? this.deeds : [];
+    this.start(this.piece, this.seed, deeds.length ? 0 : Math.max(0, this.ms() | 0));
+    deeds.forEach((d) => this.repeat(d));
   }
   send(m) {
     (this.node ? this.node.port : this.worker)?.postMessage(m);
@@ -363,6 +380,13 @@ class Sound {
   }
   act(...a) {
     this.send({ act: a });
+  }
+  bring(midi) {
+    this.send({ midi });
+  }
+  // something that was done before
+  repeat(deed) {
+    this.send(again(deed));
   }
   tell(bytes) {
     this.send({ tell: bytes });

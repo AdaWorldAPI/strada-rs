@@ -13,6 +13,7 @@ score, picture and a playable 6502 game. Nothing in it is recorded.
 | | |
 |---|---|
 | **The unclosed circle** | Two minutes for three voices. A chip tune finds a bow, two openings answer each other, twelve pure fifths climb and come back a comma too high. A violin alone reads the chip's arpeggios and slides as gestures. Then a concerto: a C64 and an orchestra call and answer, play a canon, and walk the circle again together. |
+| **The band** | Eight short concerts for piano, organ, flute and strings, from a parlour to a cathedral, in a tracker that can be written in. Opens MIDI files. |
 | **The machine that dreamed it was wood** | Starwake from [C64-rs](https://github.com/AdaWorldAPI/C64-rs), unchanged and playable. One slider leads from its own bitmap and chip to water and violin. |
 | **Your own music** | Any recording through the two openings, left channel left, right channel right, in six waters. Its leading voice is lifted into register writes, and Strada plays along: crossfader, split monitor, practice. Save what she knows, and she plays it later without the recording, softer or with more longing, or plays Starwake in that manner. Or share another tab and let her learn from what it plays, held in memory only. One fader can move just the part she plays and leave the rest of the song as it is. |
 | **Long notes** | The laboratory. Walk through the interference, draw the bow by hand, close an opening, scramble the phase, change the wood. |

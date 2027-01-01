@@ -1,0 +1,991 @@
+//! Piano, organ, flute and bowed strings, played by a step sequencer in a room that can
+//! grow into a cathedral.
+//!
+//! The notes stand in one fixed page of memory: [`LINES`] lines of [`STEPS`] bytes, read
+//! in place while it plays. A byte is silence, "go on", or a key. Everything else a
+//! listener changes is a few numbers. After [`Band::new`] nothing is allocated.
+//!
+//! Pipes, flute and piano are sums of partials ([`Tones`]), the strings are ndarray's
+//! bowed ones. Two things are left to the listener's ear. A fifth above the 16′ makes it
+//! hear a 32′ nobody plays, as in real organs. And it names an instrument by its first
+//! moments, so an instrument can give only its beginning, or only what follows, and two
+//! can be joined into one that does not exist, as Yamaha's workstations did around 1990.
+
+use crate::bow::{Size, flowing_force};
+use crate::motion::Rng;
+use crate::score::{CONCERTS, Score};
+use crate::stage::{LOOK, LOOK_PLAYER, rooted};
+use crate::{FRAME, RATE, SOUND};
+use core::f64::consts::TAU;
+use ndarray::hpc::audio::bowed::{BowFrame, Violin, ViolinPreset};
+
+/// Lines of the sequencer: the first is the melody, the last the bass.
+pub const LINES: usize = 8;
+/// Steps of a line.
+pub const STEPS: usize = 1536;
+/// A step that goes on with the note before it. Zero is silence, more are MIDI keys.
+pub const HOLD: u8 = 1;
+
+/// The notes: one page, never moved.
+pub type Page = [[u8; STEPS]; LINES];
+
+const BASS: usize = LINES - 1;
+const LANES: usize = 8;
+type Lanes = [f32; LANES];
+
+/// Eight partials that turn, and a breath of noise around one of them.
+#[derive(Clone, Copy)]
+struct Tones {
+    re: Lanes,
+    im: Lanes,
+    cos: Lanes,
+    sin: Lanes,
+    amp: Lanes,
+    goal: Lanes,
+    /// Share of the way to the goal in one sample.
+    rate: Lanes,
+    /// Noise: level, share it keeps per sample, resonance and its two states.
+    air: [f32; 6],
+}
+
+impl Tones {
+    const STILL: Tones = Tones {
+        re: [1.0; LANES],
+        im: [0.0; LANES],
+        cos: [1.0; LANES],
+        sin: [0.0; LANES],
+        amp: [0.0; LANES],
+        goal: [0.0; LANES],
+        rate: [0.0; LANES],
+        air: [0.0; 6],
+    };
+
+    /// Turn at these frequencies from now on.
+    fn tune(&mut self, hz: impl Fn(usize) -> f64) {
+        for k in 0..LANES {
+            let (s, c) = (TAU * hz(k) / RATE).sin_cos();
+            (self.cos[k], self.sin[k]) = (c as f32, s as f32);
+            // rounding would let them grow or fade
+            let size = self.re[k].hypot(self.im[k]).max(1e-9);
+            self.re[k] /= size;
+            self.im[k] /= size;
+        }
+    }
+
+    /// A breath of noise at `hz` that dies away in `seconds`.
+    fn breathe(&mut self, level: f64, seconds: f64, hz: f64, wide: f64) {
+        let r = (-core::f64::consts::PI * wide / RATE).exp();
+        self.air[0] = level as f32;
+        self.air[1] = (-1.0 / (seconds * RATE)).exp() as f32;
+        self.air[2] = (2.0 * r * (TAU * hz.min(15_000.0) / RATE).cos()) as f32;
+        self.air[3] = (-r * r) as f32;
+    }
+
+    fn silent(&self) -> bool {
+        self.air[0] < 1e-6 && self.amp.iter().zip(&self.goal).all(|(a, g)| *g == 0.0 && *a < 1e-6)
+    }
+
+    /// One sample; `noise` is white.
+    #[inline]
+    fn sound(&mut self, noise: f32) -> f32 {
+        let mut y = 0.0;
+        for k in 0..LANES {
+            self.amp[k] += self.rate[k] * (self.goal[k] - self.amp[k]);
+            let re = self.re[k] * self.cos[k] - self.im[k] * self.sin[k];
+            self.im[k] = self.re[k] * self.sin[k] + self.im[k] * self.cos[k];
+            self.re[k] = re;
+        }
+        for k in 0..LANES {
+            y += self.amp[k] * self.im[k];
+        }
+        let a = &mut self.air;
+        let n = noise * a[0] + a[2] * a[4] + a[3] * a[5];
+        (a[5], a[4]) = (a[4], n);
+        a[0] *= a[1];
+        y + n
+    }
+}
+
+/// How much of a way is gone in one sample if most of it takes `seconds`.
+fn rate(seconds: f64) -> f32 {
+    (1.0 - (-1.0 / (seconds * RATE)).exp()) as f32
+}
+
+/// One rank of pipes: what a key sounds at, its level, how fast its partials fall, and
+/// the stop it belongs to.
+struct Rank {
+    ratio: f64,
+    level: f64,
+    dull: f64,
+    stop: usize,
+}
+
+/// Number of stops.
+pub const STOPS: usize = 9;
+/// The fifth over the 16′ whose 32′ only the ear adds.
+pub const IMAGINED: u16 = 1;
+const FULL: u16 = (1 << STOPS) - 1;
+const RANKS: [Rank; 10] = [
+    Rank { ratio: 0.75, level: 0.60, dull: 2.2, stop: 0 },
+    Rank { ratio: 0.5, level: 0.75, dull: 1.9, stop: 1 },
+    Rank { ratio: 1.0, level: 1.00, dull: 1.5, stop: 2 },
+    Rank { ratio: 2.0, level: 0.62, dull: 1.5, stop: 3 },
+    Rank { ratio: 3.0, level: 0.36, dull: 1.8, stop: 4 },
+    Rank { ratio: 4.0, level: 0.38, dull: 1.6, stop: 5 },
+    Rank { ratio: 5.0, level: 0.20, dull: 2.0, stop: 6 },
+    Rank { ratio: 6.0, level: 0.22, dull: 1.8, stop: 7 },
+    Rank { ratio: 8.0, level: 0.22, dull: 1.8, stop: 7 },
+    Rank { ratio: 1.0, level: 0.62, dull: 0.45, stop: 8 },
+];
+
+/// The stops an organist would have drawn by this quarter of a piece.
+pub fn drawn(quarter: usize) -> u16 {
+    [0b0_0000_1100, 0b0_0000_1110, 0b0_0011_1111, FULL][quarter.min(3)]
+}
+
+/// Who plays, in the order of their numbers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Player {
+    /// Bowed strings on the first two lines and the last.
+    Strings,
+    /// A flute on the melody.
+    Flute,
+    /// A piano on all lines.
+    Piano,
+    /// An organ on all lines.
+    Organ,
+}
+
+const PLAYERS: usize = 4;
+
+/// Which part of each note an instrument gives.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Part {
+    /// All of it.
+    #[default]
+    Whole,
+    /// Only its beginning.
+    Beginning,
+    /// Only what follows.
+    Rest,
+}
+
+impl Part {
+    fn at(n: usize) -> Part {
+        [Part::Whole, Part::Beginning, Part::Rest][n.min(2)]
+    }
+
+    /// Share of the sound this many milliseconds into a note.
+    fn share(self, ms: f64) -> f32 {
+        // the beginning hands over between 50 and 110 ms
+        let after = ((ms - 50.0) / 60.0).clamp(0.0, 1.0);
+        match self {
+            Part::Whole => 1.0,
+            Part::Beginning => (1.0 - after) as f32,
+            Part::Rest => after as f32,
+        }
+    }
+}
+
+const HAMMERS: usize = 16;
+
+#[derive(Clone, Copy)]
+struct Hammer {
+    /// Partials 1 to 16 of one string, and 1 to 8 of its neighbour, a little out of tune.
+    strings: [Tones; 3],
+    line: usize,
+    down: bool,
+    age: u32,
+}
+
+struct Bow {
+    line: usize,
+    size: Size,
+    violin: Violin,
+    dir: f64,
+    out: [[f32; 2]; FRAME],
+    e: f64,
+    /// Milliseconds without bow and without sound.
+    still: u32,
+}
+
+/// What one line does now.
+#[derive(Clone, Copy, Default)]
+struct Line {
+    key: f64,
+    open: bool,
+    /// Milliseconds since the note began.
+    age: f64,
+    loud: f64,
+    turns: f64,
+}
+
+/// A tank of sixteen echoes that feed each other: the walls.
+struct Hall {
+    lines: Box<[[f32; Hall::LONG]; 16]>,
+    at: usize,
+    dark: [f32; 16],
+    keep: [f32; 16],
+    open: f32,
+    first: Box<[f32; Hall::LONG]>,
+    diffuse: Box<[[f32; 1024]; 3]>,
+    late: usize,
+    size: f64,
+    wet: f32,
+}
+
+impl Hall {
+    const LONG: usize = 8192;
+    const ECHO: [usize; 16] =
+        [1559, 1753, 1979, 2203, 2423, 2671, 2939, 3217, 3527, 3847, 4177, 4549, 4937, 5347, 5783, 6229];
+    const SMALL: [usize; 3] = [149, 373, 823];
+
+    fn new() -> Self {
+        let mut h = Hall {
+            lines: Box::new([[0.0; Self::LONG]; 16]),
+            at: 0,
+            dark: [0.0; 16],
+            keep: [0.0; 16],
+            open: 0.3,
+            first: Box::new([0.0; Self::LONG]),
+            diffuse: Box::new([[0.0; 1024]; 3]),
+            late: 0,
+            size: -1.0,
+            wet: 0.0,
+        };
+        h.resize(0.85);
+        h
+    }
+
+    /// From a parlour at 0 to a cathedral at 1.
+    fn resize(&mut self, size: f64) {
+        self.size = size;
+        let seconds = Self::seconds(size);
+        self.keep = Self::ECHO.map(|d| (-6.9078 * d as f64 / RATE / seconds).exp() as f32);
+        // stone keeps the low tones, air and plaster eat the high ones
+        self.open = (0.62 - 0.22 * size) as f32;
+        self.late = ((0.008 + 0.037 * size) * RATE) as usize;
+        self.wet = (0.10 + 0.34 * size) as f32;
+    }
+
+    /// How long it takes to fall by 60 dB.
+    fn seconds(size: f64) -> f64 {
+        0.8 * 9f64.powf(size)
+    }
+
+    #[inline]
+    fn run(&mut self, x: f32) -> [f32; 2] {
+        const MASK: usize = Hall::LONG - 1;
+        self.at = (self.at + 1) & MASK;
+        self.first[self.at] = x;
+        let mut x = self.first[self.at.wrapping_sub(self.late) & MASK];
+        for (line, d) in self.diffuse.iter_mut().zip(Self::SMALL) {
+            let old = line[self.at.wrapping_sub(d) & 1023];
+            let y = x + 0.62 * old;
+            line[self.at & 1023] = y;
+            x = old - 0.62 * y;
+        }
+        let mut v: [f32; 16] = core::array::from_fn(|i| {
+            let y = self.lines[i][self.at.wrapping_sub(Self::ECHO[i]) & MASK];
+            self.dark[i] += self.open * (y - self.dark[i]);
+            // most of it low, a share as bright as it came
+            self.keep[i] * (0.12 * y + 0.88 * self.dark[i])
+        });
+        let out = [
+            v[0] - v[3] + v[5] - v[6] + v[8] - v[11] + v[13] - v[14],
+            v[1] - v[2] + v[4] - v[7] + v[9] - v[10] + v[12] - v[15],
+        ];
+        // every wall throws to every other
+        for half in [1, 2, 4, 8] {
+            for i in (0..16).filter(|i| i & half == 0) {
+                (v[i], v[i + half]) = (v[i] + v[i + half], v[i] - v[i + half]);
+            }
+        }
+        for (i, y) in v.iter().enumerate() {
+            self.lines[i][self.at] = 0.25 * y + if i & 1 == 0 { x } else { -x };
+        }
+        out.map(|y| self.wet * y)
+    }
+}
+
+/// The band, its sequencer and its room.
+pub struct Band {
+    page: Page,
+    /// Beats a minute, and how many times faster at the end.
+    tempo: [f64; 2],
+    /// Steps in a beat.
+    split: usize,
+    /// First step, the one after the last, and steps of silence before it begins again.
+    span: [usize; 3],
+    place: f64,
+    step: Option<usize>,
+    ms: u64,
+    lines: [Line; LINES],
+    level: [f64; PLAYERS],
+    now: [f64; PLAYERS],
+    /// Share of its sound each player gives on each line.
+    share: [[f32; PLAYERS]; LINES],
+    part: [Part; PLAYERS],
+    stops: u16,
+    /// Whether the stops are drawn bar by bar.
+    alone: bool,
+    /// How far the wind gives way when many pipes speak.
+    wind: f64,
+    pipes: [[Tones; RANKS.len()]; LINES],
+    flute: Tones,
+    hammers: [Hammer; HAMMERS],
+    bows: [Bow; 3],
+    hall: Hall,
+    rng: Rng,
+    noise: u32,
+    low: [f64; 2],
+}
+
+fn hertz(key: f64) -> f64 {
+    440.0 * 2f64.powf((key - 69.0) / 12.0)
+}
+
+impl Band {
+    /// The band with the first concert on the stand.
+    pub fn new(seed: u64) -> Self {
+        let bow = |line: usize, size: Size, n: u64| {
+            let p = if size == Size::Cello { ViolinPreset::cello() } else { ViolinPreset::golden_earth() };
+            let p = ViolinPreset { room: 0.0, ..rooted(p) }.with_rosin(0.82);
+            Bow { line, size, violin: Violin::new(&p, seed + n), dir: 1.0, out: [[0.0; 2]; FRAME], e: 0.0, still: 0 }
+        };
+        let mut band = Band {
+            page: [[0; STEPS]; LINES],
+            tempo: [92.0, 1.0],
+            split: 4,
+            span: [0, STEPS, 0],
+            place: 0.0,
+            step: None,
+            ms: 0,
+            lines: [Line::default(); LINES],
+            level: [0.0, 0.0, 0.0, 1.0],
+            now: [0.0, 0.0, 0.0, 1.0],
+            share: [[1.0; PLAYERS]; LINES],
+            part: [Part::Whole; PLAYERS],
+            stops: drawn(0),
+            alone: true,
+            wind: 0.0,
+            pipes: [[Tones::STILL; RANKS.len()]; LINES],
+            flute: Tones::STILL,
+            hammers: [Hammer { strings: [Tones::STILL; 3], line: 0, down: false, age: u32::MAX }; HAMMERS],
+            bows: [bow(0, Size::Violin, 1), bow(1, Size::Violin, 2), bow(BASS, Size::Cello, 3)],
+            hall: Hall::new(),
+            rng: Rng::new(seed ^ 0xB_A2D),
+            noise: 0x2545_F491 ^ seed as u32 | 1,
+            low: [0.0; 2],
+        };
+        band.concert(0);
+        band.now = band.level;
+        band
+    }
+
+    /// Milliseconds played.
+    pub fn now(&self) -> u64 {
+        self.ms
+    }
+
+    /// Go to where the sequencer stands after `ms`, a day at most.
+    pub fn jump(&mut self, ms: u64) {
+        (self.place, self.step) = (0.0, None);
+        (0..ms.min(86_400_000)).for_each(|_| self.read());
+        self.ms = ms;
+    }
+
+    /// Put a note on the page: a key, [`HOLD`] or 0. Other places and keys are refused.
+    pub fn write(&mut self, line: usize, step: usize, key: u8) -> bool {
+        let Some(cell) = self.page.get_mut(line).and_then(|l| l.get_mut(step)) else { return false };
+        if key > HOLD && !(24..=96).contains(&key) {
+            return false;
+        }
+        *cell = key;
+        true
+    }
+
+    /// The notes.
+    pub fn page(&self) -> &Page {
+        &self.page
+    }
+
+    /// Put a score on the stand and begin with it.
+    pub fn stand(&mut self, s: &Score) {
+        (self.page, self.split, self.tempo) = (s.page, s.split, [s.tempo, 1.0]);
+        // two seconds or so for the walls
+        self.span = [0, s.steps, (s.tempo / 20.0).ceil() as usize * s.split];
+        (self.place, self.step) = (0.0, None);
+        self.lines.iter_mut().for_each(|l| l.open = false);
+    }
+
+    /// Concert `n` of [`CONCERTS`], in the way it is meant to be played.
+    pub fn concert(&mut self, n: usize) {
+        let c = &CONCERTS[n.min(CONCERTS.len() - 1)];
+        self.stand(&c.score());
+        (self.tempo, self.level, self.alone) = (c.tempo, c.levels, c.stops.1);
+        self.part = c.parts.map(Part::at);
+        self.stops = if self.alone { drawn(0) } else { c.stops.0 };
+        self.room(c.room);
+    }
+
+    /// An empty page of four bars that go round without a pause.
+    pub fn clear(&mut self) {
+        self.stand(&Score { page: [[0; STEPS]; LINES], steps: 64, split: 4, tempo: 120.0 });
+        self.span[2] = 0;
+    }
+
+    /// Steps in a beat.
+    pub fn split(&self) -> usize {
+        self.split
+    }
+
+    /// First step, the one after the last, and steps of silence.
+    pub fn round(&self) -> [usize; 3] {
+        self.span
+    }
+
+    /// Beats a minute, and how many times faster at the end.
+    pub fn pace(&self) -> [f64; 2] {
+        self.tempo
+    }
+
+    /// Levels of the players and the number of the part each gives.
+    pub fn players(&self) -> [(f64, usize); PLAYERS] {
+        core::array::from_fn(|i| (self.level[i], self.part[i] as usize))
+    }
+
+    /// Stops that are drawn, and whether that goes by itself.
+    pub fn drawn(&self) -> (u16, bool) {
+        (self.stops, self.alone)
+    }
+
+    /// How long the room takes to fall by 60 dB.
+    pub fn seconds(&self) -> f64 {
+        Hall::seconds(self.hall.size)
+    }
+
+    /// Size of the room, 0 to 1.
+    pub fn size(&self) -> f64 {
+        self.hall.size
+    }
+
+    /// Level of a player, 0 to 1, and which part of its notes is heard.
+    pub fn level(&mut self, who: usize, level: f64, part: usize) {
+        let who = who.min(PLAYERS - 1);
+        self.level[who] = level.clamp(0.0, 1.0);
+        self.part[who] = Part::at(part);
+    }
+
+    /// Draw stops: a bit each. `alone` leaves it to [`drawn`].
+    pub fn stops(&mut self, which: u16, alone: bool) {
+        self.alone = alone;
+        self.stops = which & FULL;
+    }
+
+    /// Beats a minute.
+    pub fn tempo(&mut self, bpm: f64) {
+        self.tempo[0] = bpm.clamp(30.0, 240.0);
+    }
+
+    /// Repeat these steps, with a silence before they begin again.
+    pub fn span(&mut self, from: usize, to: usize, rest: usize) {
+        let from = from.min(STEPS - 1);
+        self.span = [from, to.clamp(from + 1, STEPS), rest.min(STEPS)];
+        let long = (self.span[1] - from + self.span[2]) as f64;
+        self.place %= long;
+    }
+
+    /// From a parlour at 0 to a cathedral at 1.
+    pub fn room(&mut self, size: f64) {
+        let size = size.clamp(0.0, 1.0);
+        if size != self.hall.size {
+            self.hall.resize(size);
+        }
+    }
+
+    /// Read the page for this millisecond.
+    fn read(&mut self) {
+        let [from, to, rest] = self.span;
+        let whole = self.place as usize;
+        let step = (from + whole < to).then_some(from + whole);
+        let begins = step != self.step;
+        self.step = step;
+        if let (true, true, Some(s)) = (begins, self.alone, step) {
+            self.stops = drawn(4 * (s - from) / (to - from));
+        }
+        let left = 1.0 - self.place.fract();
+        for (v, l) in self.lines.iter_mut().enumerate() {
+            l.age += 1.0;
+            // the last chord stands a little into the silence
+            let Some(s) = step else {
+                l.open &= whole < to - from + self.split;
+                continue;
+            };
+            match self.page[v][s] {
+                0 => l.open = false,
+                HOLD => {}
+                key if begins => *l = Line { key: f64::from(key), open: true, age: 0.0, ..*l },
+                _ => {}
+            }
+            // a note ends a little before the next one
+            let next = if s + 1 < to {
+                self.page[v][s + 1]
+            } else if rest > 0 {
+                HOLD
+            } else {
+                0
+            };
+            if next != HOLD && left < 0.16 {
+                l.open = false;
+            }
+        }
+        // slowly faster, most of it late
+        let gone = (self.place / (to - from) as f64).min(1.0);
+        let faster = 1.0 + (self.tempo[1] - 1.0) * gone * gone;
+        self.place += self.tempo[0] * faster * self.split as f64 / 60_000.0;
+        let long = (to - from + rest) as f64;
+        if self.place >= long {
+            self.place -= long;
+            self.step = None;
+        }
+    }
+
+    fn blow(&mut self) {
+        // many pipes at once pull the wind down, and the pitch with it
+        let pull: f64 =
+            self.lines.iter().filter(|l| l.open).map(|_| f64::from(self.stops.count_ones()) / (STOPS * 5) as f64).sum();
+        self.wind += 0.012 * (pull - self.wind);
+        let flat = 1.0 - 0.0016 * self.wind;
+        for (v, (l, row)) in self.lines.iter().zip(&mut self.pipes).enumerate() {
+            for (r, (rank, p)) in RANKS.iter().zip(row).enumerate() {
+                let drawn = self.stops >> rank.stop & 1 != 0 && (rank.stop != 0 || v == BASS);
+                let on = l.open && drawn && self.now[Player::Organ as usize] > 0.0;
+                if on && (l.age == 0.0 || p.goal[0] == 0.0) {
+                    // no two pipes agree to the cent, and where they end a rank begins again lower
+                    let off = ((v * 7 + r * 11) % 13) as f64 / 6.0 - 1.0;
+                    let mut hz = hertz(l.key) * rank.ratio * 2f64.powf(off * 0.018 / 12.0);
+                    while hz > 2600.0 {
+                        hz *= 0.5;
+                    }
+                    // big pipes speak late, and their upper partials come first
+                    let speak = (0.010 + 1.4 / hz).min(0.060);
+                    for k in 0..LANES {
+                        let n = (k + 1) as f64;
+                        p.goal[k] = if n * hz < 15_000.0 { (rank.level * n.powf(-rank.dull)) as f32 } else { 0.0 };
+                        p.rate[k] = rate(speak / (1.0 + 0.5 * k as f64));
+                    }
+                    p.breathe(0.010 * rank.level, 0.025, 2.9 * hz, 0.5 * hz);
+                    p.tune(|k| hz * (k + 1) as f64);
+                } else if !on && p.goal[0] != 0.0 {
+                    p.goal = [0.0; LANES];
+                    p.rate = [rate(0.022); LANES];
+                }
+                // the wind moves everybody a little
+                if on && self.ms % 8 == (v + r) as u64 % 8 {
+                    let off = ((v * 7 + r * 11) % 13) as f64 / 6.0 - 1.0;
+                    let mut hz = hertz(l.key) * rank.ratio * 2f64.powf(off * 0.018 / 12.0);
+                    while hz > 2600.0 {
+                        hz *= 0.5;
+                    }
+                    p.tune(|k| hz * flat * (k + 1) as f64);
+                }
+            }
+        }
+    }
+
+    fn whistle(&mut self) {
+        let l = self.lines[0];
+        let f = &mut self.flute;
+        if !(l.open && self.now[Player::Flute as usize] > 0.0) {
+            f.goal = [0.0; LANES];
+            f.rate = [rate(0.030); LANES];
+            f.air[1] = 0.999;
+            return;
+        }
+        let hz = hertz(l.key);
+        let t = l.age / 1000.0;
+        // the vibrato comes once the tone stands, and moves colour more than pitch
+        let sway = ((t - 0.18) / 0.35).clamp(0.0, 1.0) * (TAU * 5.3 * t).sin();
+        let breath = 1.0 + 0.16 * sway + 0.10 * (-t / 0.05).exp();
+        const COLOUR: [f64; LANES] = [1.0, 0.55, 0.30, 0.10, 0.06, 0.03, 0.015, 0.008];
+        for k in 0..LANES {
+            f.goal[k] =
+                (0.9 * COLOUR[k] * breath.powi(k as i32 + 1) * f64::from(u8::from((k + 1) as f64 * hz < 15_000.0)))
+                    as f32;
+            f.rate[k] = rate(if k == 1 { 0.012 } else { 0.028 });
+        }
+        if l.age == 0.0 {
+            f.breathe(0.05, 0.030, 2.0 * hz, 0.4 * hz);
+        } else if l.age == 60.0 {
+            // the air that misses the edge
+            f.breathe(0.007, 1e3, hz, 0.5 * hz);
+        }
+        f.tune(|k| hz * 2f64.powf(0.05 * sway / 12.0) * (k + 1) as f64);
+    }
+
+    fn strike(&mut self) {
+        let on = self.now[Player::Piano as usize] > 0.0;
+        for h in &mut self.hammers {
+            h.age = h.age.saturating_add(1);
+            let l = &self.lines[h.line];
+            // the damper falls when the key goes up or the same line strikes again
+            if h.down && (!l.open || l.age == 0.0 || !on) {
+                h.down = false;
+                for s in &mut h.strings {
+                    s.rate = s.rate.map(|r| r.max(rate(0.090)));
+                }
+            }
+        }
+        for v in (0..LINES).filter(|v| on && self.lines[*v].open && self.lines[*v].age == 0.0) {
+            // the one that has been silent longest
+            let Some(h) = self.hammers.iter_mut().max_by_key(|h| (!h.down, h.age)) else { return };
+            let key = self.lines[v].key;
+            let hz = hertz(key);
+            // short thick strings are stiff: their partials lie too high
+            let stiff = 1.2e-4 * 2f64.powf((key - 49.0).abs() / 11.0);
+            let hit = 0.80 + 0.25 * self.rng.uniform();
+            let partial = |n: f64| n * hz * (1.0 + stiff * n * n).sqrt();
+            for (i, s) in h.strings.iter_mut().enumerate() {
+                let (first, off) = [(1.0, 1.0), (9.0, 1.0), (1.0, 1.0004)][i];
+                *s = Tones::STILL;
+                for k in 0..LANES {
+                    let n = first + k as f64;
+                    // the hammer is soft, and strikes at an eighth of the string
+                    let felt = (-partial(n) / (1500.0 * hit + 2.0 * hz)).exp();
+                    let place = (core::f64::consts::PI * n / 8.3).sin().abs();
+                    let own = if i == 2 { 0.45 } else { 0.75 };
+                    s.amp[k] =
+                        if partial(n) < 15_000.0 { (1.5 * own * hit * felt * place / n.sqrt()) as f32 } else { 0.0 };
+                    let long = (5.5 * (110.0 / hz).powf(0.55)) / (1.0 + 0.16 * (n - 1.0));
+                    s.rate[k] = rate(if i == 2 { 1.6 * long } else { 0.45 * long });
+                }
+                s.tune(|k| off * partial(first + k as f64));
+            }
+            h.strings[0].breathe(0.012 * hit, 0.012, 190.0 + 0.4 * hz, 260.0);
+            (h.line, h.down, h.age) = (v, true, 0);
+        }
+    }
+
+    fn bow(&mut self) {
+        let on = self.now[Player::Strings as usize] > 0.0;
+        for b in &mut self.bows {
+            if !on {
+                b.out = [[0.0; 2]; FRAME];
+                b.e = 0.0;
+                continue;
+            }
+            let l = &self.lines[b.line];
+            if l.open && l.age == 0.0 {
+                b.dir = -b.dir;
+            }
+            b.e += if l.open { 0.05 } else { 0.035 } * (f64::from(u8::from(l.open)) - b.e);
+            // a string that has died away costs nothing
+            let heard = b.out.as_flattened().iter().any(|y| y.abs() > 1e-5);
+            b.still = if l.open || heard { 0 } else { b.still.saturating_add(1) };
+            if b.still > 100 {
+                b.out = [[0.0; 2]; FRAME];
+                continue;
+            }
+            let hz = hertz(if l.key > 0.0 { l.key } else { 60.0 });
+            let (z, contact) = (b.size.string(hz), 0.15);
+            let sway = ((l.age - 250.0) / 400.0).clamp(0.0, 1.0) * (TAU * 5.6 * l.age / 1000.0).sin();
+            // a stroke opens with a little more weight
+            let bite = 1.0 + 0.25 * (-l.age / 40.0).exp();
+            let force = bite * flowing_force(hz, z, 0.42, contact) * if b.e > 0.02 { b.e.max(0.35) } else { 0.0 };
+            let frame = BowFrame {
+                pitch_hz: (hz * 2f64.powf(0.10 * sway / 12.0)) as f32,
+                speed: (b.dir * 0.42 * b.e) as f32,
+                force: force as f32,
+                contact: contact as f32,
+                string: z as f32,
+            };
+            b.violin.render(frame, &mut b.out);
+        }
+    }
+
+    /// Play one millisecond.
+    pub fn render(&mut self, out: &mut [[f32; 2]; FRAME]) {
+        self.read();
+        let was = self.now;
+        for (n, to) in self.now.iter_mut().zip(self.level) {
+            *n += (to - *n) / 25.0;
+            if to == 0.0 && *n < 1e-4 {
+                *n = 0.0;
+            }
+        }
+        self.blow();
+        self.whistle();
+        self.strike();
+        self.bow();
+        let level: [[f32; 2]; PLAYERS] = core::array::from_fn(|w| [was[w] as f32, self.now[w] as f32]);
+        // what still sounds from the note before hands over within 4 ms and not at once
+        let before = self.share;
+        for (row, l) in self.share.iter_mut().zip(&self.lines) {
+            for (s, part) in row.iter_mut().zip(self.part) {
+                *s += (part.share(l.age) - *s).clamp(-0.25, 0.25);
+            }
+        }
+        // a hammer has a beginning of its own, and two milliseconds to rise
+        let felt: [[f32; 2]; HAMMERS] = self.hammers.map(|h| {
+            let part = self.part[Player::Piano as usize];
+            [0, 1].map(|k| {
+                let age = h.age.saturating_add(k);
+                part.share(f64::from(age)) * (age as f32 / 2.0).min(1.0)
+            })
+        });
+        // melody left of the middle, bass right of it, as they sit
+        const SEAT: [f32; LINES] = [-0.35, 0.3, 0.0, 0.5, -0.2, 0.2, 0.4, 0.15];
+        let pipes = self.pipes.map(|row| row.map(|p| !p.silent()));
+        let hammers = self.hammers.map(|h| h.strings.iter().any(|s| !s.silent()));
+        let flute = !self.flute.silent();
+        // more stops, more sound, but not as many times more
+        let organ = 0.115;
+        let mut power = [0.0f32; LINES];
+        for (i, o) in out.iter_mut().enumerate() {
+            let u = i as f32 / FRAME as f32;
+            let on = |[a, b]: [f32; 2]| a + u * (b - a);
+            let share =
+                |v: usize, w: Player| on([before[v][w as usize], self.share[v][w as usize]]) * on(level[w as usize]);
+            self.noise ^= self.noise << 13;
+            self.noise ^= self.noise >> 17;
+            self.noise ^= self.noise << 5;
+            let noise = self.noise as i32 as f32 / 2_147_483_648.0;
+            let mut sum = [0.0f32; 2];
+            let mut add = |v: usize, y: f32, at: f32| {
+                power[v] += y * y;
+                sum[0] += y * (1.0 - at);
+                sum[1] += y * (1.0 + at);
+            };
+            for (v, row) in self.pipes.iter_mut().enumerate() {
+                let wind = organ * share(v, Player::Organ);
+                for (r, p) in row.iter_mut().enumerate() {
+                    if pipes[v][r] {
+                        // the ranks stand in different cases
+                        let at = ((r * 5 + v * 3) % 9) as f32 / 6.0 - 0.67;
+                        add(v, wind * p.sound(noise), at);
+                    }
+                }
+            }
+            if flute {
+                add(0, 0.22 * share(0, Player::Flute) * self.flute.sound(noise), -0.1);
+            }
+            for ((h, _), f) in self.hammers.iter_mut().zip(hammers).zip(felt).filter(|h| h.0.1) {
+                let y: f32 = h.strings.iter_mut().map(|s| s.sound(noise)).sum();
+                // low strings lie left
+                add(h.line, 0.34 * on(level[Player::Piano as usize]) * on(f) * y, 0.4 - 0.1 * h.line as f32);
+            }
+            for b in &self.bows {
+                add(b.line, 0.55 * share(b.line, Player::Strings) * (b.out[i][0] + b.out[i][1]), SEAT[b.line]);
+            }
+            let back = self.hall.run(0.5 * (sum[0] + sum[1]));
+            for (o, y) in o.iter_mut().zip([sum[0] + back[0], sum[1] + back[1]]) {
+                // nothing is cut off: what would be too loud leans against the ceiling
+                let y = 0.36 * y;
+                let over = (y.abs() - 0.7).max(0.0);
+                *o = if over > 0.0 { y.signum() * (0.7 + 0.29 * over / (0.29 + over)) } else { y };
+            }
+            self.low[0] += 0.02 * (f64::from(o[0] + o[1]) - self.low[0]);
+            self.low[1] += 0.0016 * (self.low[0] * self.low[0] - self.low[1]);
+        }
+        for (l, p) in self.lines.iter_mut().zip(power) {
+            l.loud += 0.06 * (f64::from(p / FRAME as f32).sqrt() - l.loud);
+            l.turns += hertz(l.key) / 1000.0;
+        }
+        self.ms += 1;
+    }
+
+    /// For the picture, in the places of [`crate::stage::Stage::look`]: melody, the line
+    /// below and bass as its three players. In place of the chip's envelopes stand the step
+    /// (−1 in the silence), the stops that are drawn, and the seconds of the room.
+    pub fn look(&self, out: &mut [f32; LOOK]) {
+        *out = [0.0; LOOK];
+        let step = self.step.map_or(-1.0, |s| s as f32);
+        let head = [
+            self.ms as f32 / 1000.0,
+            1.0,
+            1.0,
+            1.0,
+            0.0,
+            0.5 + 1.5 * self.hall.size as f32,
+            0.0,
+            2.0,
+            self.low[1].sqrt() as f32,
+            step,
+            f32::from(self.stops),
+            Hall::seconds(self.hall.size) as f32,
+            0.0,
+            SOUND as f32,
+        ];
+        out[..head.len()].copy_from_slice(&head);
+        for (v, o) in [0, 1, BASS].into_iter().zip(out[16..].as_chunks_mut::<LOOK_PLAYER>().0) {
+            let l = &self.lines[v];
+            let speed = if l.open { 0.4 } else { 0.0 };
+            o[..8].copy_from_slice(&[
+                hertz(l.key) as f32,
+                speed,
+                1.0,
+                0.15,
+                0.0,
+                l.loud as f32,
+                l.turns.trunc() as f32,
+                l.turns.fract() as f32,
+            ]);
+            for k in 0..(LOOK_PLAYER - 8) / 2 {
+                o[8 + 2 * k] = (l.loud / (k + 1) as f64) as f32;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::observe::{db, partial, rms};
+
+    fn play(b: &mut Band, ms: usize) -> Vec<f64> {
+        let mut out = [[0.0; 2]; FRAME];
+        let mut x = Vec::with_capacity(ms * FRAME);
+        for _ in 0..ms {
+            b.render(&mut out);
+            x.extend(out.iter().map(|s| 0.5 * f64::from(s[0] + s[1])));
+        }
+        x
+    }
+
+    /// One long note on a line, in a small dry room.
+    fn one(who: Player, line: usize, key: u8, part: usize) -> Band {
+        let mut b = Band::new(1);
+        b.clear();
+        b.write(line, 0, key);
+        (1..64).for_each(|s| assert!(b.write(line, s, HOLD)));
+        for w in 0..PLAYERS {
+            b.level(w, f64::from(u8::from(w == who as usize)), part);
+        }
+        b.now = b.level;
+        b.share = [b.part.map(|p| p.share(1e9)); LINES];
+        b.room(0.0);
+        b.hall.wet = 0.0;
+        b.stops(0b100, false);
+        b
+    }
+
+    #[test]
+    fn everybody_plays_the_key_that_is_written() {
+        for who in [Player::Strings, Player::Flute, Player::Piano, Player::Organ] {
+            let x = play(&mut one(who, 0, 69, 0), 900);
+            let x = &x[14_400..];
+            let at = |hz: f64| partial(x, hz).norm();
+            assert!(at(440.0) > 0.01, "{who:?} {}", at(440.0));
+            assert!(at(440.0) > 10.0 * at(415.3) && at(440.0) > 10.0 * at(466.2), "{who:?}");
+        }
+    }
+
+    #[test]
+    fn a_page_is_read_in_time() {
+        let mut b = one(Player::Organ, 0, 69, 0);
+        b.clear();
+        b.write(0, 8, 69); // the third beat, after one second
+        let x = play(&mut b, 1_300);
+        let loud = |a: usize, z: usize| rms(&x[a * FRAME..z * FRAME]);
+        assert_eq!(loud(0, 999), 0.0);
+        assert!(loud(1_030, 1_100) > 0.01);
+        // a sixteenth is 125 ms, and no longer
+        assert!(loud(1_230, 1_300) < 0.02 * loud(1_030, 1_100));
+    }
+
+    #[test]
+    fn stops_add_what_they_are_called_and_the_32_foot_is_in_nobodys_sound() {
+        let at = |stops: u16, hz: f64| {
+            let mut b = one(Player::Organ, BASS, 45, 0);
+            b.stops(stops, false);
+            partial(&play(&mut b, 1_200)[24_000..], hz).norm()
+        };
+        // on A2, 110 Hz: 16 foot an octave below, 10 2/3 its pure fifth
+        assert!(at(0b10, 55.0) > 0.01 && at(0b100, 55.0) < 1e-4);
+        assert!(at(0b1, 82.5) > 0.01);
+        // the ear hears 27.5 Hz in this, and it is not there
+        assert!(at(0b11, 27.5) < 0.02 * at(0b11, 55.0));
+        // mixture
+        assert!(at(0b1000_0000, 660.0) > 0.003);
+    }
+
+    #[test]
+    fn beginning_and_rest_make_the_whole() {
+        for who in [Player::Flute, Player::Piano] {
+            let [whole, first, rest] = [0, 1, 2].map(|part| play(&mut one(who, 0, 72, part), 400));
+            for ((w, f), r) in whole.iter().zip(&first).zip(&rest) {
+                assert!((w - f - r).abs() < 1e-5);
+            }
+            // once the line is handed over, which takes 4 ms
+            assert!(rms(&first[240..1_900]) > 100.0 * rms(&rest[240..1_900]).max(1e-9));
+            assert!(rms(&first[7_000..]) < 1e-9 && rms(&rest[7_000..]) > 1e-3);
+        }
+    }
+
+    #[test]
+    fn a_cathedral_answers_for_seconds_and_a_parlour_does_not() {
+        let fall = |size: f64| {
+            let mut h = Hall::new();
+            h.resize(size);
+            let y: Vec<f64> = (0..240_000).map(|i| f64::from(h.run(if i == 0 { 1.0 } else { 0.0 })[0])).collect();
+            assert!(y.iter().all(|v| v.is_finite()));
+            let level = |s: f64| db(rms(&y[(s * RATE) as usize..][..9_600]));
+            // seconds for 60 dB, from the fall between two places
+            let (a, b) = if size > 0.5 { (0.5, 3.5) } else { (0.1, 0.4) };
+            60.0 * (b - a) / (level(a) - level(b))
+        };
+        let (small, big) = (fall(0.0), fall(1.0));
+        assert!((0.3..1.0).contains(&small), "{small}");
+        assert!((4.5..8.0).contains(&big), "{big}");
+    }
+
+    #[test]
+    fn bach_grows_and_nothing_is_cut_off() {
+        let mut b = Band::new(7);
+        for w in 0..PLAYERS {
+            b.level(w, 1.0, 0);
+        }
+        let bar = (4.0 * 60_000.0 / 92.0) as usize;
+        let bars: Vec<f64> = (0..8)
+            .map(|_| play(&mut b, bar))
+            .map(|x| {
+                assert!(x.iter().all(|v| v.abs() < 1.0));
+                rms(&x)
+            })
+            .collect();
+        let mut organ = Band::new(7);
+        let loud: Vec<f64> = (0..8).map(|_| db(rms(&play(&mut organ, bar)))).collect();
+        assert!(loud[7] > loud[0] + 3.0, "{loud:?}");
+        assert!(bars.iter().all(|b| *b > 0.03), "{bars:?}");
+    }
+
+    #[test]
+    fn the_mountain_king_runs_and_a_jump_lands_in_the_same_place() {
+        let mut b = Band::new(1);
+        b.concert(2);
+        let steps = |b: &mut Band, ms: usize| {
+            let from = b.place;
+            (0..ms).for_each(|_| b.read());
+            b.place - from
+        };
+        let first = steps(&mut b, 2_000);
+        assert!(steps(&mut b, 100_000) > 0.0);
+        let late = steps(&mut b, 2_000);
+        assert!(late > 1.3 * first, "{first} {late}");
+        let mut c = Band::new(1);
+        c.concert(2);
+        c.jump(104_000);
+        assert_eq!((b.place, b.step), (c.place, c.step));
+    }
+
+    #[test]
+    fn places_and_keys_that_do_not_exist_are_refused() {
+        let mut b = Band::new(1);
+        assert!(!b.write(LINES, 0, 60) && !b.write(0, STEPS, 60) && !b.write(0, 0, 5) && !b.write(0, 0, 120));
+        assert!(*b.page() == CONCERTS[0].score().page);
+        b.span(5000, 0, 9999);
+        b.tempo(1e9);
+        play(&mut b, 300);
+    }
+}
