@@ -92,6 +92,33 @@ A violin body hardly radiates 220 Hz; its lowest resonance is at 273 Hz. Much of
 beating of two violins is therefore 6 Hz in the octave. In act V the chip's triangles
 carry the slow 3 Hz underneath.
 
+## The chip's curves as gestures
+
+A chip composer wrote a chord as an arpeggio of 40 ms a tone, a glide as small steps, a
+vibrato that starts on time. Copied to the letter, a bow sounds like the machine.
+`gesture.rs` reads what was meant: each tone of an arpeggio once, 135 ms at first and down
+to 64, and the last one stays; two tones in turn are a trill; steps are one glide; the
+vibrato comes after 0.4 s and grows for 1.3. Used for the violin alone in act VII and for
+the first violins after it. The line there is original. Nothing of this was checked
+against a recording of a violinist.
+
+## The concerto
+
+The chip has its three voices to itself. Violins, low strings and a kettledrum read two
+more chips, which are not heard. Call and answer have the same registers tone for tone; the
+difference is who reads them. The canon is tested: the chip has four bars later what the
+violins had, and where three phrases sound at once no strong beat rubs. In the circle of
+chords every root is a pure fifth above the last, so home ends 21.5 cents higher still.
+
+Weighed like an ear (A-weighting), chip and strings lie within 5 dB of each other wherever
+both play. Five strings are bowed one by one; the rest of each section are late, wandering
+copies, a studio's trick. The drum is five damped tones with textbook ratios.
+
+One thread here renders this act at 1.7 times real time, too little for a phone. Low
+strings and drum depend on nothing but their score, so a worker plays them beforehand, 72 s
+in about 17 s and 14 MB, and the act then costs what the others do, 2.5 times real time.
+Whoever jumps there at once hears them live. Not measured on a phone.
+
 ## Does hearing steady the hand?
 
 The ear is the causal cochlea of lance-graph's `musical-resonance-lab`, equal to it to

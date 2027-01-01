@@ -7,9 +7,11 @@
 use crate::aperture::{Air, SPACING, Scene, Slits, Sympathy};
 use crate::bow::{AHEAD, Bowing, OneString, Size, Touch, flowing_force, string_weight};
 use crate::ear::{Ear, Heard, Listens};
+use crate::gesture::Gesture;
 use crate::improvise::Improviser;
 use crate::motion::{Limb, Rng};
 use crate::observe::{Follower, PARTIALS};
+use crate::orchestra::{Pit, Score, Section};
 use crate::qualia::State;
 use crate::room::Room;
 use crate::sid::{Chip, Clock, Registers, Write};
@@ -90,6 +92,8 @@ pub struct Mix {
     pub scene: Scene,
     /// How far the picture has left the old machine, 0..1. Not heard.
     pub world: f64,
+    /// The orchestra behind the three, 0..1.
+    pub tutti: f64,
 }
 
 impl Mix {
@@ -102,18 +106,19 @@ impl Mix {
         room: 0.35,
         scene: Scene { spread: 1.0, open: [1.0; 2], phase: 0.0, x: 0.0, z: 2.0 },
         world: 0.0,
+        tutti: 0.0,
     };
 
-    fn values(&self) -> [f64; 18] {
+    fn values(&self) -> [f64; 19] {
         let s = &self.scene;
         let [c, w, b] = [self.chip, self.wood, self.bow];
         [
             c[0], c[1], c[2], w[0], w[1], w[2], b[0], b[1], b[2], self.plate, self.room, self.world, s.spread,
-            s.open[0], s.open[1], s.phase, s.x, s.z,
+            s.open[0], s.open[1], s.phase, s.x, s.z, self.tutti,
         ]
     }
 
-    fn from_values(v: [f64; 18]) -> Self {
+    fn from_values(v: [f64; 19]) -> Self {
         Mix {
             chip: [v[0], v[1], v[2]],
             wood: [v[3], v[4], v[5]],
@@ -122,6 +127,7 @@ impl Mix {
             room: v[10],
             world: v[11],
             scene: Scene { spread: v[12], open: [v[13], v[14]], phase: v[15], x: v[16], z: v[17] },
+            tutti: v[18],
         }
     }
 
@@ -132,6 +138,21 @@ impl Mix {
         let (a, b) = (self.values(), to.values());
         Mix::from_values(core::array::from_fn(|i| a[i] + u * (b[i] - a[i])))
     }
+}
+
+/// Whether the first violin reads gestures at this moment of STRADA I.
+pub fn circle_lark(frame: f64) -> bool {
+    frame >= f64::from(ACTS[6])
+}
+
+/// The frames of STRADA I in which the low strings and the drum are heard.
+pub fn circle_pit() -> core::ops::Range<u32> {
+    ACTS[7] - 40..ACTS[8]
+}
+
+/// Whether the chip plays for itself at this moment of STRADA I.
+pub fn circle_parted(frame: f64) -> bool {
+    frame >= f64::from(ACTS[7]) - 8.0
 }
 
 /// The staging of STRADA I at a moment, in frames.
@@ -147,6 +168,12 @@ pub fn circle_mix(frame: f64) -> Mix {
     let climb = Mix { bow: [0.85, 0.8, 0.7], plate: 1.0, world: 1.0, room: 0.6, scene: half, ..slits };
     let ring = Mix { chip: [0.5, 0.8, 0.8], bow: [0.55, 0.8, 0.8], room: 0.7, ..climb };
     let alone = Mix { scene: Scene::default(), chip: [0.0; 3], bow: [0.9, 0.9, 0.9], room: 0.9, ..climb };
+    let lark = Mix { bow: [1.3, 0.5, 0.5], room: 1.5, ..alone };
+    // the concerto: strings and chip weigh about the same to an ear, and the end is the
+    // loudest without overdriving
+    let rising = Mix { tutti: 0.25, room: 1.1, chip: [0.75, 0.5, 0.65], bow: [1.0, 0.9, 0.9], ..alone };
+    let all = Mix { tutti: 0.36, room: 1.2, bow: [0.65, 0.55, 0.55], ..rising };
+    let end = Mix { tutti: 0.37, room: 1.0, bow: [0.65, 0.5, 0.5], chip: [0.8, 0.5, 0.6], ..all };
     let keys = [
         (0.0, Mix::CHIP),
         (f64::from(ACTS[1]) - 50.0, Mix::CHIP),
@@ -164,6 +191,14 @@ pub fn circle_mix(frame: f64) -> Mix {
         (f64::from(ACTS[5]) - 50.0, ring),
         (f64::from(ACTS[5]) + 150.0, alone),
         (f64::from(ACTS[6]), alone),
+        (f64::from(ACTS[6]) + 40.0, lark),
+        (f64::from(ACTS[7]) - 40.0, lark),
+        (f64::from(ACTS[7]) + 60.0, rising),
+        (f64::from(ACTS[7]) + 400.0, rising),
+        (f64::from(ACTS[7]) + 500.0, all),
+        (f64::from(ACTS[8]) - 1364.0, all),
+        (f64::from(ACTS[8]) - 1100.0, end),
+        (f64::from(ACTS[8]), end),
     ];
     let i = keys.iter().rposition(|k| k.0 <= frame).unwrap_or(0);
     match keys.get(i + 1) {
@@ -249,6 +284,18 @@ pub struct Stage {
     pub strings: [Option<OneString>; 3],
     /// Two players who phrase and invent, for a machine that cannot.
     pub improviser: Option<Improviser>,
+    /// The first player takes the chip's curves for gestures, see [`crate::gesture`].
+    pub lark: bool,
+    gesture: Gesture,
+    /// The chip plays for itself, and the three players read a part of their own.
+    pub parted: bool,
+    part: Option<Score>,
+    /// The low strings and the drum, if the piece has any.
+    pit: Option<Pit>,
+    /// Who sits behind the three players.
+    sections: [Section; 3],
+    /// What the three played in the last millisecond.
+    led: [[f64; FRAME]; 3],
     /// Final gain.
     pub gain: f64,
 }
@@ -301,6 +348,13 @@ impl Stage {
             listens: Listens::default(),
             strings: [None; 3],
             improviser: None,
+            lark: false,
+            gesture: Gesture::new(clock, 0),
+            parted: false,
+            part: None,
+            pit: None,
+            led: [[0.0; FRAME]; 3],
+            sections: [(0, -0.75), (1, -0.35), (2, 0.1)].map(|(v, p)| Section::new(p, seed + 50 + v)),
             gain: 0.5,
         }
     }
@@ -309,7 +363,17 @@ impl Stage {
     pub fn with_tune(tune: &Tune, seed: u64) -> Self {
         let mut s = Self::new(tune.clock, seed);
         s.writes.clone_from(&tune.writes);
+        let [low, high] = &tune.more;
+        if !low.is_empty() {
+            s.pit = Some(Pit::new(tune.clock, low.clone(), seed));
+            s.part = Some(Score::new(tune.clock, high.clone()));
+        }
         s
+    }
+
+    /// The low strings and the drum, if the piece has any.
+    pub fn pit(&mut self) -> Option<&mut Pit> {
+        self.pit.as_mut()
     }
 
     /// Hand over one more write. Writes must come in order of time, at least
@@ -330,11 +394,20 @@ impl Stage {
         let (writes, clock, seed) = (core::mem::take(&mut self.writes), self.clock, self.seed);
         let (body, rosin, gain, touch, listens) = (self.body, self.rosin, self.gain, self.touch, self.listens);
         let strings = self.strings;
+        let more = [self.pit.take().map(|p| p.score), self.part.take()].map(|s| s.map(Score::into_writes));
+        let parted = self.parted;
         let sizes = [0, 1, 2].map(|v| self.players[v].hand.size);
-        *self = Stage { writes, gain, touch, listens, strings, ..Stage::new(clock, seed) };
+        let lark = self.lark;
+        *self = Stage { writes, gain, touch, listens, strings, lark, parted, ..Stage::new(clock, seed) };
         self.rebuild(body, rosin);
         for (v, size) in sizes.into_iter().enumerate().filter(|s| s.1 != Size::Violin) {
             self.hand_over(v, size);
+        }
+        let [low, high] = more;
+        self.pit = low.map(|w| Pit::new(clock, w, seed));
+        self.part = high.map(|w| Score::new(clock, w));
+        for score in self.pit.iter_mut().map(|p| &mut p.score).chain(&mut self.part) {
+            score.jump(ms);
         }
         self.ms = ms;
         let cycle = (ms as f64 * clock.hz() / 1000.0) as u64;
@@ -478,6 +551,17 @@ impl Stage {
         if let Some(two) = &mut self.improviser {
             read = two.hear(&self.ahead);
         }
+        if let Some(part) = &mut self.part {
+            part.turn(self.ms);
+            if self.parted {
+                read = [part.ahead; 3];
+            }
+        }
+        // it listens all the time, so that it is ready when it is asked
+        let meant = self.gesture.read(&read[0]);
+        if self.lark {
+            read[0] = meant;
+        }
         let mut dry = [[[0.0f32; 2]; FRAME]; 3];
         let told: [Heard; 3] = core::array::from_fn(|v| self.players[v].ear.heard());
         for (v, p) in self.players.iter_mut().enumerate() {
@@ -516,6 +600,12 @@ impl Stage {
         }
 
         let force = chip_force();
+        let pit = self.pit.as_mut().map(|p| p.render(self.ms, mix.tutti > 0.0, &self.touch));
+        // the sections play what their leaders played a millisecond ago
+        let behind = (mix.tutti > 0.0).then(|| {
+            let ms = self.ms;
+            [0, 1, 2].map(|v| self.sections[v].play(ms, &self.led[v]))
+        });
         let mut power = [0.0; 3];
         for (i, o) in out.iter_mut().enumerate() {
             let cycle = ((self.ms * FRAME as u64 + i as u64 + 1) as f64 * self.clock.hz() / RATE) as u64;
@@ -574,9 +664,17 @@ impl Stage {
                     sum[e] += side[e] * p.seat[late[e]][e];
                 }
                 hall += 0.5 * (ear[0] + ear[1]) + 0.6 * beep;
+                self.led[v][i] = 0.5 * (ear[0] + ear[1]);
                 let sent = air[0] + beep;
                 p.seen.hear(sent, f64::from(p.frame.pitch_hz));
                 power[v] += sent * sent;
+            }
+            if let Some(behind) = &behind {
+                for o in behind.iter().map(|b| b[i]).chain(pit.as_ref().map(|p| p[i])) {
+                    sum[0] += mix.tutti * o[0];
+                    sum[1] += mix.tutti * o[1];
+                    hall += 0.5 * mix.tutti * (o[0] + o[1]);
+                }
             }
             let back = self.room.run(hall);
             for e in 0..2 {
@@ -670,7 +768,10 @@ pub fn perform_circle(tune: &Tune, seed: u64, mut each: impl FnMut(&Stage, &[[f3
     let mut stage = Stage::with_tune(tune, seed);
     let mut out = [[0.0; 2]; FRAME];
     for ms in 0..(tune.seconds() * 1000.0) as u64 {
-        stage.target = circle_mix(ms as f64 * tune.clock.hz() / 1000.0 / tune.clock.frame() as f64);
+        let frame = ms as f64 * tune.clock.hz() / 1000.0 / tune.clock.frame() as f64;
+        stage.target = circle_mix(frame);
+        stage.lark = circle_lark(frame);
+        stage.parted = circle_parted(frame);
         stage.render(&mut out);
         each(&stage, &out);
     }
@@ -746,14 +847,39 @@ mod tests {
     #[test]
     fn the_staging_moves_without_jumps() {
         let mut last = circle_mix(0.0).values();
-        for f in 1..ACTS[6] * 4 {
+        for f in 1..ACTS[8] * 4 {
             let now = circle_mix(f64::from(f) / 4.0).values();
             for (a, b) in now.iter().zip(&last) {
                 assert!((a - b).abs() < 0.1, "frame {}", f / 4);
             }
             last = now;
         }
-        assert_eq!(unclosed_circle(Fifths::Pure).frames, ACTS[6]);
+        assert_eq!(unclosed_circle(Fifths::Pure).frames, ACTS[8]);
+    }
+
+    #[test]
+    fn what_was_played_beforehand_is_what_they_would_have_played() {
+        let tune = unclosed_circle(Fifths::Pure);
+        let ms = |f: u32| (f64::from(f) * 1000.0 * tune.clock.frame() as f64 / tune.clock.hz()).floor() as u64;
+        let span = circle_pit();
+        let from = ms(span.start);
+        // silent before, and heard from there on
+        assert_eq!(circle_mix(f64::from(span.start)).tutti, 0.0);
+        assert!(circle_mix(f64::from(span.start) + 2.0).tutti > 0.0);
+        let tape = Stage::with_tune(&tune, 7).pit().unwrap().rehearse(from, from + 6_500);
+        let play = |tape: Option<&[[i16; 2]]>| {
+            let mut s = Stage::with_tune(&tune, 7);
+            s.jump(from);
+            if let Some(t) = tape {
+                s.pit().unwrap().load(from, t);
+            }
+            let mix = Mix { tutti: 1.0, chip: [0.0; 3], bow: [0.0; 3], ..Mix::CHIP };
+            (s.target, s.mix) = (mix, mix);
+            sound(&mut s, 6_500)
+        };
+        let (live, taped) = (play(None), play(Some(&tape)));
+        assert!(live.iter().any(|s| s[0].abs() > 0.05));
+        assert!(live.iter().zip(&taped).all(|(a, b)| (a[0] - b[0]).abs() < 1e-3 && (a[1] - b[1]).abs() < 1e-3));
     }
 
     #[test]

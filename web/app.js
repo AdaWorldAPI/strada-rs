@@ -3,8 +3,8 @@ const DO = Object.fromEntries(
   ["release", "levels", "body", "touch", "openings", "phase", "spread", "listener", "front", "hand", "handBack", "pluck", "knock", "turn", "sway", "room", "ear", "improvise"].map((n, i) => [n, i]),
 );
 const PIECE = { circle: 0, closed: 1, long: 2, comma: 3, unison: 4, live: 5, strings: 6, stringsClosed: 7, states: 8 };
-const ACTS = [0, 1100, 2200, 3200, 4550, 5500, 6250].map((f) => (f * 312 * 63) / 985.248);
-const ACT_NAMES = ["Remanence", "Contact", "Doppelspalt", "Ascent", "The unclosed circle", "Release"];
+const ACTS = [0, 1100, 2200, 3200, 4550, 5500, 6100, 7300, 10848].map((f) => (f * 312 * 63) / 985.248);
+const ACT_NAMES = ["Remanence", "Contact", "Doppelspalt", "Ascent", "The unclosed circle", "Release", "Lark", "Concerto"];
 const STEPS = [3200, 3310, 3460, 3600, 3730, 3855, 3970, 4080, 4185, 4285, 4380, 4470, 4550].map((f) => (f * 312 * 63) / 985.248);
 // A Dorian, two octaves, for a bow in the hand
 const SCALE = [1, 9 / 8, 6 / 5, 4 / 3, 3 / 2, 5 / 3, 9 / 5].flatMap((r) => [220 * r, 440 * r]).concat(880).sort((a, b) => a - b);
@@ -409,12 +409,12 @@ function hud(L) {
   const ms = L[0] * 1000;
   if (mode === "circle") {
     const act = ACTS.findLastIndex((a) => a <= ms);
-    $("name").textContent = ACT_NAMES[Math.min(act, 5)];
+    $("name").textContent = ACT_NAMES[Math.min(act, ACT_NAMES.length - 1)];
     [...$("acts").children].forEach((b, i) => {
       b.setAttribute("aria-current", i === act);
       b.style.setProperty("--done", clamp((ms - ACTS[i]) / (ACTS[i + 1] - ACTS[i]), 0, 1));
     });
-    if (sound.length > 0 && ms >= ACTS[6] - 60 && !paused) pause(true);
+    if (sound.length > 0 && ms >= ACTS.at(-1) - 60 && !paused) pause(true);
   }
   if (mode === "game") {
     const { pc, block, length } = world.trace((t / 3000) % 1);

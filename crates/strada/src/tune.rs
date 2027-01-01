@@ -5,6 +5,8 @@
 //! goes to the performers.
 
 use crate::circle::Fifths;
+use crate::compose::PURE;
+use crate::finale::{self, finale};
 use crate::sid::{Clock, Registers, Write};
 
 /// One note on the frame grid.
@@ -37,11 +39,20 @@ pub struct Instrument {
     pub vibrato: [f64; 3],
     /// Pitch ratios stepped through, two frames each. Empty for a plain note.
     pub chord: &'static [f64],
+    /// Frames a slurred note takes to slide from the one before.
+    pub slide: u32,
 }
 
 /// A hollow pulse whose width sways slowly.
-pub const PULSE: Instrument =
-    Instrument { wave: 0x40, ad: 0x2A, release: 9, width: [0.36, 0.14, 0.31], vibrato: [14.0, 5.2, 0.5], chord: &[] };
+pub const PULSE: Instrument = Instrument {
+    wave: 0x40,
+    ad: 0x2A,
+    release: 9,
+    width: [0.36, 0.14, 0.31],
+    vibrato: [14.0, 5.2, 0.5],
+    chord: &[],
+    slide: 0,
+};
 /// The sawtooth, the waveform that is closest to a bowed string.
 pub const SAW: Instrument = Instrument { wave: 0x20, ad: 0x3A, release: 8, vibrato: [13.0, 5.5, 0.35], ..PULSE };
 /// A soft triangle.
@@ -82,6 +93,9 @@ pub struct Tune {
     pub clock: Clock,
     /// Writes in order of time.
     pub writes: Vec<Write>,
+    /// The same for two more chips, where a piece has them: what the low strings and the
+    /// drum read, and what the violins read once the first chip plays for itself.
+    pub more: [Vec<Write>; 2],
     /// Length in frames.
     pub frames: u32,
 }
@@ -113,6 +127,10 @@ impl Tune {
                 let n = &line.notes[i];
                 let t = f64::from(frame - n.start) / rate;
                 let mut hz = n.hz;
+                if let Some(from) = i.checked_sub(1).map(|i| &line.notes[i]).filter(|_| n.slur && s.slide > 0) {
+                    let way = (f64::from(frame - n.start + 1) / f64::from(s.slide)).min(1.0);
+                    hz = from.hz * (n.hz / from.hz).powf(way);
+                }
                 if !s.chord.is_empty() {
                     hz *= s.chord[(frame - n.start) as usize / 2 % s.chord.len()];
                 }
@@ -143,7 +161,7 @@ impl Tune {
             }
             regs = next;
         }
-        Tune { clock, writes, frames }
+        Tune { clock, writes, more: Default::default(), frames }
     }
 
     /// Seconds of music.
@@ -153,13 +171,14 @@ impl Tune {
 }
 
 /// Frames where the acts of [`unclosed_circle`] begin, and where it ends.
-pub const ACTS: [u32; 7] = [0, 1100, 2200, 3200, 4550, 5500, 6250];
+pub const ACTS: [u32; 9] = [0, 1100, 2200, 3200, 4550, 5500, 6100, 7300, 7300 + finale::FRAMES];
 /// Names of the acts.
-pub const ACT_NAMES: [&str; 6] = ["Remanence", "Contact", "Doppelspalt", "Ascent", "The Unclosed Circle", "Release"];
+pub const ACT_NAMES: [&str; 8] =
+    ["Remanence", "Contact", "Doppelspalt", "Ascent", "The Unclosed Circle", "Release", "Lark", "Concerto"];
 /// Frame on which each of the twelve fifths is reached; index 0 is the start.
 pub const STEPS: [u32; 13] = [3200, 3310, 3460, 3600, 3730, 3855, 3970, 4080, 4185, 4285, 4380, 4470, 4550];
 
-/// STRADA I. About two minutes for three voices.
+/// STRADA I. Two minutes for three voices, a solo, and a minute for an orchestra.
 ///
 /// The tune is in a Dorian mode on A, with the natural sixth, and its phrases stop
 /// on the fourth, which wants to fall to the third and is not allowed to. Twelve
@@ -298,7 +317,37 @@ pub fn unclosed_circle(fifths: Fifths) -> Tune {
             (A4, 250, 6),
         ],
     ));
-    let volume = [
+    // VII. Alone again, high up, written as one wrote for the chip: arpeggios of two
+    // frames a tone, slides, a vibrato that is there at once. The bow makes of it what it
+    // means, see `crate::gesture`.
+    let up = |n: i32| back * 2f64.powi(n.div_euclid(12)) * PURE[n.rem_euclid(12) as usize];
+    let sing = Instrument { ad: 0x5A, release: 9, vibrato: [16.0, 6.5, 0.0], slide: 14, ..SAW };
+    let run = |chord| Instrument { chord, ..sing };
+    const RISE: &[f64] = &[1.0, 6.0 / 5.0, 4.0 / 3.0, 3.0 / 2.0, 9.0 / 5.0, 2.0];
+    const WIDE: &[f64] = &[1.0, 6.0 / 5.0, 4.0 / 3.0, 3.0 / 2.0, 9.0 / 5.0, 2.0, 12.0 / 5.0, 8.0 / 3.0];
+    const TURN: &[f64] = &[1.0, 9.0 / 8.0];
+    let t = ACTS[6];
+    lines.push(Line::new(0, sing, t + 40, &[(up(7), 90, 10), (up(3), 45, 9), (up(2), -35, 9), (up(0), -60, 10)]));
+    lines.push(Line::new(0, run(RISE), t + 280, &[(up(0), 110, 10)]));
+    lines.push(Line::new(
+        0,
+        sing,
+        t + 395,
+        &[(up(14), 30, 10), (up(15), -25, 10), (up(12), -60, 10), (up(10), -45, 9)],
+    ));
+    lines.push(Line::new(0, run(RISE), t + 565, &[(up(7), 125, 11)]));
+    lines.push(Line::new(0, sing, t + 695, &[(up(17), 40, 11), (up(15), -30, 10), (up(14), -25, 10)]));
+    lines.push(Line::new(0, run(TURN), t + 795, &[(up(12), 75, 10)]));
+    lines.push(Line::new(0, run(WIDE), t + 880, &[(up(7), 110, 10)]));
+    lines.push(Line::new(0, sing, t + 1000, &[(up(24), 150, 9)]));
+    // two who hold their breath below
+    let breath = Instrument { ad: 0x9A, release: 11, vibrato: [0.0; 3], ..SAW };
+    lines.push(Line::new(1, breath, t + 20, &[(up(-5), 330, 4), (up(-2), 220, 4), (up(-5), 560, 4)]));
+    lines.push(Line::new(2, breath, t + 20, &[(up(-12), 550, 4), (up(-7), 200, 4), (up(-12), 360, 4)]));
+    // VIII. The chip and an orchestra make their home where the circle has arrived.
+    let ([solo, deep, high], [own, low, top]) = finale(ACTS[7], back, fifths);
+    lines.extend(solo);
+    let mut volume = vec![
         (0, 11),
         (1100, 12),
         (1700, 13),
@@ -317,8 +366,13 @@ pub fn unclosed_circle(fifths: Fifths) -> Tune {
         (5500, 8),
         (5650, 7),
         (5750, 6),
+        (6100, 13),
+        (6660, 14),
+        (7150, 12),
     ];
-    Tune::compile(Clock::Pal, &lines, &volume, ACTS[6])
+    volume.extend(&own);
+    let more = [(deep, low), (high, top)].map(|(l, v)| Tune::compile(Clock::Pal, &l, &v, ACTS[8]).writes);
+    Tune { more, ..Tune::compile(Clock::Pal, &lines, &volume, ACTS[8]) }
 }
 
 /// Long notes for the laboratory, six minutes of them: room to hear one cause at a
@@ -363,7 +417,7 @@ mod tests {
             assert_ne!(regs.0[usize::from(w.reg)], w.value, "{w:?}");
             regs.store(w.reg, w.value);
         }
-        assert!((120.0..130.0).contains(&t.seconds()));
+        assert!((213.0..222.0).contains(&t.seconds()));
     }
 
     /// Frequency word of a voice in the middle of act V.

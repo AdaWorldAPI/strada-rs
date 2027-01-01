@@ -227,6 +227,17 @@ const tests = {
     await page.waitForFunction(() => desk.rows.length === 129 * 512 && /^Starwake/.test($("name").textContent));
   },
 
+  async "a concerto at the end, with those who played beforehand"(page) {
+    await page.evaluate(() => play("circle"));
+    await page.waitForFunction(() => sound.taped?.tape, null, { timeout: 120000 });
+    await page.evaluate(() => $("acts").lastElementChild.onclick?.() ?? $("acts").lastElementChild.click());
+    await page.waitForFunction(() => sound.looks.at(-1)?.look[0] > 156, null, { timeout: 60000 });
+    const r = await page.evaluate(() => {
+      const end = sound.looks.slice(-300).map((l) => l.look);
+      return { name: $("name").textContent, chip: Math.max(...end.map((l) => l[9])), bow: Math.max(...end.map((l) => l[21])), clipped: end.at(-1)[12] };
+    });
+    assert(r.name === "Concerto" && r.chip > 0.2 && r.bow > 0.01 && !r.clipped, JSON.stringify(r));
+  },
   async "a state is a piece, and a feeling to play in"(page) {
     await page.evaluate(() => (($("state219").value = 3), $("state219").onchange()));
     await page.waitForFunction(() => sound.looks.at(-1)?.look[0] > 2 && sound.length > 30000, null, { timeout: 60000 });
