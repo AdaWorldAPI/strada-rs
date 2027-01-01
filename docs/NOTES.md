@@ -595,5 +595,30 @@ With ordered ripples the circle closes better than with scrambled ones, +4.0 ± 
 openings add nothing of their own: an ear at the string does as well. From a heavy start every
 ear is worse than leaving the hand alone. The pieces do not use this yet.
 
-The string of the model moves sideways only. It cannot roll under the hair, so the shear
-between hair, rosin and string is there only as the give of the hair, not as a wave.
+## A string that rolls under the hair
+
+The string of the model moves sideways only. A bow also twists a real one, and that shear runs
+along it as a second wave, about five times as fast. `docs/experiments/rolling-string` adds it
+to a copy of ndarray; nothing here uses it yet.
+
+360 held tones, force, speed and place by chance. The last columns say how often the outcome,
+clean or not, changes when the force differs by so little:
+
+| string | clean | settles in | 10 % | 1 % | 0.1 % | 0.01 % |
+|---|---|---|---|---|---|---|
+| sideways only | 52 % | 159 ms | 21 | 14 | 5 | 1 |
+| gives way, no second wave | 18 | 39 | 4 | 1 | 0 | 0 |
+| rolls, quality 17 | 65 | 125 | 29 | 19 | 11 | 1 |
+| rolls, quality 100 | 48 | 159 | 28 | 24 | 20 | 6 |
+
+Across a smooth border each column would be a tenth of the one before. Here clean and rough are
+interleaved down to a thousandth of the force, and the second wave makes that stronger. It is a
+border that looks fractal over two or three decades, no proof of a fractal.
+
+With the circle of the last section, held tones: a fixed hand 92 % instead of 85, the ear behind
+the openings 94 instead of 88, still +4.2 ± 1.5 over scrambled ripples, but only +1.8 ± 1.3
+over the fixed hand.
+
+Tones that swell go the other way, 32 takes each: at the usual force 79 % instead of 89
+(−10 ± 6), at 1.4 times that 58 instead of 83 (−25 ± 6), at twice that 53 instead of 41
+(+12 ± 7). The hand's forces were measured on the old string and would have to be measured again.
