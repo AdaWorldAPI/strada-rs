@@ -233,7 +233,7 @@ class Band {
     for (const line of this.text(this.w.reasons_at(), size).split("\n")) {
       const [what, ...f] = line.split("\t");
       if (what === "tally") r.tally = f.map(Number);
-      if (what === "beat") r.beats.push({ now: f[0], tension: +f[1], key: +f[2], others: f[3] });
+      if (what === "beat") r.beats.push({ now: f[0], tension: +f[1], key: +f[2], others: f[3], goal: f[4], left: +f[5] });
       if (what === "moment") r.moments.push({ from: +f[0], to: +f[1], name: f[2], why: f[3], state: f[4] });
     }
     return r;
@@ -280,7 +280,8 @@ class Band {
     // the last word about what follows stays until the next
     const others = r.beats.slice(Math.max(0, beat - 3), beat + 1).findLast((v) => v.others)?.others;
     $("nowIs").textContent = now ? now.now : "";
-    $("others").textContent = others ? `From other pieces she expects: ${others}` : "";
+    $("others").textContent = others ? `Who does not know the piece expects: ${others}.` : "";
+    $("way").textContent = now?.goal ? `She is on the way to: ${now.goal}, ${now.left} ${now.left === 1 ? "beat" : "beats"} from here.` : "";
     const live = r.moments.filter((m) => m.from <= step && step < m.to + 2 * s.split && m.name !== "Expectation").slice(-3);
     const next = r.moments.find((m) => m.from > step && m.name !== "Expectation");
     const say = (m, when) => `<li><b style="color:${MOMENT[m.name] || "inherit"}">${m.name}</b> ${when}${m.why}<i>${m.state}</i></li>`;
