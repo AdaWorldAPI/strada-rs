@@ -57,6 +57,10 @@ h1 { margin: 0; font-size: clamp(54px, 11vw, 150px); line-height: .9; letter-spa
 .player .fader { flex: 1; }
 #bandBar .fader span { min-width: 4em; }
 .player select { min-height: 36px; padding: 4px 6px; font-size: 14px; }
+#ribbon { width: 100%; height: 84px; cursor: pointer; }
+#others { color: var(--soft); font-size: 14px; }
+#moments { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; min-height: 6.2em; align-content: start; font-size: 15px; }
+#moments i { color: var(--soft); margin-inline-start: .6em; }
 #tracker { width: 100%; height: clamp(150px, 34vh, 360px); cursor: cell; }
 .fader { display: flex; align-items: center; gap: 10px; flex: 1 1 260px; max-width: 420px; }
 #trace { font: 13px ui-monospace, Menlo, Consolas, monospace; color: var(--soft); white-space: pre; overflow: hidden; }
@@ -201,6 +205,7 @@ option { background: var(--night); }
         <button type="button" data-part="players" aria-pressed="true">Players</button>
         <button type="button" data-part="organ" aria-pressed="false">Organ stops</button>
         <button type="button" data-part="tracker" aria-pressed="false">Tracker</button>
+        <button type="button" data-part="why" aria-pressed="false">Why</button>
       </span>
     </div>
     <input id="bandStrip" type="range" min="0" max="1000" value="0" aria-label="Place in the piece">
@@ -219,6 +224,13 @@ option { background: var(--night); }
         <label class="row"><input type="checkbox" id="aloneStops"> Let the organist change them</label>
       </div>
       <p>The first stop is a fifth above the 16′. Together they make you hear a 32′ pipe that is not there.</p>
+    </div>
+    <div data-of="why" hidden>
+      <canvas id="ribbon" aria-label="The whole piece: what happens above, tension as a curve, the keys as colours below. A click goes there."></canvas>
+      <div><strong id="nowIs"></strong> <span id="others"></span></div>
+      <ul id="moments"></ul>
+      <label class="row"><input type="checkbox" id="understand"> Play it the way she understands it</label>
+      <p id="tally"></p>
     </div>
     <div data-of="tracker" hidden>
       <canvas id="tracker" tabindex="0" aria-label="Tracker: arrows move, the letters Z to M and Q to U are two octaves, plus and minus change the octave, Enter lets a tone go on, Backspace silences"></canvas>

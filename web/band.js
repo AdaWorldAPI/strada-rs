@@ -33,12 +33,17 @@ class Band {
     this.w.act(a[0], a[1] || 0, a[2] || 0, a[3] || 0);
     sound.act(a[0], a[1] || 0, a[2] || 0, a[3] || 0);
     this.stale = true;
+    // other notes have other reasons, once the hand rests
+    if (a[0] === DO.step) {
+      clearTimeout(this.rethink);
+      this.rethink = setTimeout(() => (this.act(DO.understand, +$("understand").checked), (this.reasons = null)), 800);
+    }
   }
   // notes, and how they are played now
   state() {
     const at = this.w.page_state(); // may move the memory, so first
-    const s = new Float32Array(this.w.memory.buffer, at, 18);
-    return { steps: s[1] - s[0], from: s[0], to: s[1], rest: s[2], split: s[3], tempo: s[4], faster: s[5], levels: s.slice(6, 10), parts: s.slice(10, 14), stops: s[14], alone: !!s[15], room: s[16], size: s[17] };
+    const s = new Float32Array(this.w.memory.buffer, at, 19);
+    return { steps: s[1] - s[0], from: s[0], to: s[1], rest: s[2], split: s[3], tempo: s[4], faster: s[5], levels: s.slice(6, 10), parts: s.slice(10, 14), stops: s[14], alone: !!s[15], room: s[16], size: s[17], understands: !!s[18] };
   }
   page() {
     const at = this.w.page_at();
@@ -47,6 +52,7 @@ class Band {
   concert(n) {
     this.cursor = [0, 0];
     this.follow = n > 0;
+    this.reasons = null;
     this.act(DO.score, n);
     this.refresh();
   }
@@ -58,6 +64,7 @@ class Band {
     sound.bring(bytes);
     this.cursor = [0, 0];
     this.follow = true;
+    this.reasons = null;
     this.refresh();
     $("concert").value = "";
   }
@@ -104,6 +111,12 @@ class Band {
       shorter: () => this.stretch(0.5),
     };
     for (const k in edit) $(k).onclick = () => (edit[k](), (this.stale = true));
+    $("understand").onchange = () => this.act(DO.understand, +$("understand").checked);
+    $("ribbon").onpointerdown = (e) => {
+      const b = $("ribbon").getBoundingClientRect();
+      $("bandStrip").value = (1000 * (e.clientX - b.left)) / b.width;
+      $("bandStrip").oninput();
+    };
     $("bandStrip").oninput = () => {
       const s = this.state();
       this.follow = $("follow").checked = true;
@@ -189,6 +202,7 @@ class Band {
     $("tempo").value = s.tempo;
     $("hall").value = Math.round(100 * s.room);
     $("aloneStops").checked = s.alone;
+    $("understand").checked = s.understands;
     $("follow").checked = this.follow;
     this.numbers();
     this.lamps();
@@ -210,6 +224,70 @@ class Band {
       }
     }
     if (this.stale && this.show === "tracker") this.draw();
+    if (this.stale && this.show === "why") this.explain();
+  }
+  // what there is to say about the piece, thought through once
+  think() {
+    const size = this.w.reasons(),
+      r = { beats: [], moments: [] };
+    for (const line of this.text(this.w.reasons_at(), size).split("\n")) {
+      const [what, ...f] = line.split("\t");
+      if (what === "tally") r.tally = f.map(Number);
+      if (what === "beat") r.beats.push({ now: f[0], tension: +f[1], key: +f[2], others: f[3] });
+      if (what === "moment") r.moments.push({ from: +f[0], to: +f[1], name: f[2], why: f[3], state: f[4] });
+    }
+    return r;
+  }
+  explain() {
+    const c = $("ribbon"),
+      b = c.getBoundingClientRect();
+    if (!b.width) return;
+    this.stale = false;
+    const r = (this.reasons ??= this.think()),
+      s = this.state(),
+      n = r.beats.length,
+      step = this.step < 0 ? -1 : this.step;
+    const dpr = Math.min(devicePixelRatio || 1, 2);
+    if (c.width !== Math.round(b.width * dpr)) c.width = Math.round(b.width * dpr);
+    if (c.height !== Math.round(b.height * dpr)) c.height = Math.round(b.height * dpr);
+    const g = c.getContext("2d"),
+      x = (beat) => (beat / n) * b.width,
+      foot = b.height - 10;
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, b.width, b.height);
+    r.beats.forEach((v, i) => {
+      // keys a fifth apart are neighbours in colour; minor is darker
+      const minor = v.key > 11,
+        fifths = (((minor ? v.key - 9 : v.key) * 7) % 12) * 30;
+      g.fillStyle = `hsl(${fifths} 45% ${minor ? 34 : 52}%)`;
+      g.fillRect(x(i), foot, b.width / n + 0.6, 10);
+    });
+    g.beginPath();
+    g.moveTo(0, foot);
+    r.beats.forEach((v, i) => g.lineTo(x(i + 0.5), foot - 4 - v.tension * (foot - 22)));
+    g.lineTo(b.width, foot);
+    g.fillStyle = "rgb(233 180 92 / .22)";
+    g.fill();
+    for (const m of r.moments) {
+      const tone = MOMENT[m.name];
+      if (!tone) continue;
+      g.fillStyle = tone;
+      g.fillRect(x(m.from / s.split), 2, Math.max(2, x((m.to - m.from) / s.split)), 9);
+    }
+    if (step >= 0) (g.fillStyle = "#fff"), g.fillRect(x(step / s.split) - 1, 0, 2, b.height);
+    const beat = Math.max(0, Math.floor(step / s.split)),
+      now = r.beats[beat];
+    // the last word about what follows stays until the next
+    const others = r.beats.slice(Math.max(0, beat - 3), beat + 1).findLast((v) => v.others)?.others;
+    $("nowIs").textContent = now ? now.now : "";
+    $("others").textContent = others ? `From other pieces she expects: ${others}` : "";
+    const live = r.moments.filter((m) => m.from <= step && step < m.to + 2 * s.split && m.name !== "Expectation").slice(-3);
+    const next = r.moments.find((m) => m.from > step && m.name !== "Expectation");
+    const say = (m, when) => `<li><b style="color:${MOMENT[m.name] || "inherit"}">${m.name}</b> ${when}${m.why}<i>${m.state}</i></li>`;
+    const html = live.map((m) => say(m, "")).join("") + (next ? say(next, `in ${Math.max(1, Math.round((next.from - step) / s.split))} beats: `) : "");
+    if (html !== this.told) $("moments").innerHTML = this.told = html;
+    const [asked, came, chance] = r.tally || [];
+    $("tally").textContent = asked ? `${asked} dominants in this piece, ${came} % got what they wanted. After other chords the same wish would come true ${chance} % of the time.` : "";
   }
   draw() {
     const c = $("tracker"),
@@ -262,4 +340,5 @@ class Band {
     }
   }
 }
+const MOMENT = { Suspension: "#b98bd9", Resolution: "#8fc79a", Deception: "#e0705f", Release: "#58c9b9", Ascent: "#f2c14e", Departure: "#7f9fe0", Reunion: "#f0e9dc", Union: "#ff9f43", Freedom: "#7fd6ff", "Standing ground": "#a58a6a", Answer: "#8d93a3" };
 let band = null;

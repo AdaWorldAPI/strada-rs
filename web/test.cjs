@@ -109,6 +109,11 @@ const tests = {
     await page.selectOption("#concert", "2");
     await page.evaluate(() => (($("bandStrip").value = 490), $("bandStrip").oninput()));
     await page.waitForFunction(() => band.step > 6700 && band.step < 7400 && band.heard === (1 << 12) + (1 << 14) && band.state().steps === 13728, null, { timeout: 20000 });
+    // it can say why: the bars in which everybody plays the same line, and what comes next
+    await page.click("#bandTabs [data-part=why]");
+    await page.waitForFunction(() => band.reasons?.moments.length > 50 && $("nowIs").textContent.includes("D minor") && $("moments").textContent.includes(" beats: "), null, { timeout: 20000 });
+    const why = await page.evaluate(() => band.reasons);
+    assert(why.beats.length === 572 && why.tally[1] > 2 * why.tally[2], JSON.stringify(why.tally));
     await page.click("#bandTabs [data-part=organ]");
     await page.click("#tutti");
     await page.waitForFunction(() => band.heard === TUTTI && document.querySelectorAll("#stops [aria-pressed=true]").length === 13, null, { timeout: 20000 });

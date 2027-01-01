@@ -1,4 +1,5 @@
-//! The concerts as files: `concert out-prefix [number [seconds]]`.
+//! The concerts as files: `concert out-prefix [number [seconds]]`. With `PLAIN` set they are played as
+//! they are written.
 use strada::band::Band;
 use strada::score::CONCERTS;
 
@@ -9,6 +10,7 @@ fn main() {
     for (n, c) in CONCERTS.iter().enumerate().filter(|c| only.is_none_or(|o| o == c.0)) {
         let mut b = Band::new(7);
         b.concert(n);
+        b.understand(std::env::var("PLAIN").is_err());
         let mut out = [[0.0f32; 2]; 48];
         let begun = std::time::Instant::now();
         let mut pcm = Vec::with_capacity(seconds * 96_000);

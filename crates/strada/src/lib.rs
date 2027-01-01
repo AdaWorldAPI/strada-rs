@@ -11,6 +11,7 @@
 
 pub mod aperture;
 pub mod band;
+pub mod belief;
 pub mod bow;
 pub mod circle;
 pub mod compose;
@@ -23,6 +24,7 @@ pub mod graph;
 pub mod harmony;
 pub mod helix;
 pub mod improvise;
+pub mod insight;
 pub mod lift;
 pub mod manner;
 pub mod motion;
@@ -33,6 +35,7 @@ pub mod passage;
 pub mod performer;
 pub mod qualia;
 pub mod reader;
+pub mod reason;
 pub mod recall;
 pub mod room;
 pub mod score;

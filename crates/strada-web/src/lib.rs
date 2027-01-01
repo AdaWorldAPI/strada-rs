@@ -132,7 +132,8 @@ pub extern "C" fn tell(cycle: f64, reg: u32, value: u32) {
 
 thread_local! {
     static FILE: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
-    static BAND: RefCell<[f32; 18]> = const { RefCell::new([0.0; 18]) };
+    static BAND: RefCell<[f32; 19]> = const { RefCell::new([0.0; 19]) };
+    static TOLD: RefCell<String> = const { RefCell::new(String::new()) };
     static CONCERT_NAMES: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
@@ -176,19 +177,21 @@ pub extern "C" fn page_steps() -> usize {
 
 /// How the band plays: first step, the one after the last, steps of silence, steps in a
 /// beat, beats a minute, how many times faster at the end, four levels, four parts, the
-/// stops, whether they are drawn by themselves, the room from 0 to 1 and its seconds.
+/// stops, whether they are drawn by themselves, the room from 0 to 1, its seconds, and whether
+/// she plays by what she understands.
 #[unsafe(no_mangle)]
 pub extern "C" fn page_state() -> usize {
     with(|h| {
         let Some(b) = h.director.band() else { return };
         let ([from, to, rest], [tempo, faster], (stops, alone), p) = (b.round(), b.pace(), b.drawn(), b.players());
-        let mut s = [0.0; 18];
+        let mut s = [0.0; 19];
         let head = [from as f64, to as f64, rest as f64, b.split() as f64, tempo, faster];
         s.iter_mut().zip(head).for_each(|(s, v)| *s = v as f32);
         for (i, (level, part)) in p.into_iter().enumerate() {
             (s[6 + i], s[10 + i]) = (level as f32, part as f32);
         }
-        let tail = [f64::from(stops), f64::from(u8::from(alone)), b.size(), b.seconds()];
+        let tail =
+            [f64::from(stops), f64::from(u8::from(alone)), b.size(), b.seconds(), f64::from(u8::from(b.understands()))];
         s[14..].iter_mut().zip(tail).for_each(|(s, v)| *s = v as f32);
         BAND.set(s);
     });
@@ -206,6 +209,21 @@ pub extern "C" fn concerts() -> usize {
 #[unsafe(no_mangle)]
 pub extern "C" fn concerts_at() -> usize {
     CONCERT_NAMES.with_borrow(|n| n.as_ptr() as usize)
+}
+
+/// Think the piece on the band's stand through. Returns the length of what there is to say, in
+/// UTF-8, see `strada::insight::told`.
+#[unsafe(no_mangle)]
+pub extern "C" fn reasons() -> usize {
+    let told = with(|h| h.director.band().map(|b| b.told()).unwrap_or_default());
+    TOLD.set(told);
+    TOLD.with_borrow(String::len)
+}
+
+/// Address of it.
+#[unsafe(no_mangle)]
+pub extern "C" fn reasons_at() -> usize {
+    TOLD.with_borrow(|t| t.as_ptr() as usize)
 }
 
 /// Ears on somebody else's music.

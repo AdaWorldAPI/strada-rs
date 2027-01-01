@@ -12,6 +12,7 @@
 //! can be joined into one that does not exist, as Yamaha's workstations did around 1990.
 
 use crate::bow::{Size, flowing_force};
+use crate::insight::{self, Touch};
 use crate::motion::Rng;
 use crate::score::{CONCERTS, Score, Turn};
 use crate::stage::{LOOK, LOOK_PLAYER, rooted};
@@ -505,6 +506,13 @@ pub struct Band {
     split: usize,
     /// Where tempo and stops change, see [`Turn`].
     turns: &'static [Turn],
+    /// How every beat is played, if she plays by what she understands.
+    touches: Vec<Touch>,
+    understands: bool,
+    /// The concert on the stand, if it is one.
+    piece: Option<usize>,
+    /// Loudness she gives now.
+    swell: f32,
     /// First step, the one after the last, and steps of silence before it begins again.
     span: [usize; 3],
     place: f64,
@@ -546,6 +554,10 @@ impl Band {
         let mut band = Band {
             page: empty(),
             turns: &[],
+            touches: Vec::new(),
+            understands: true,
+            piece: None,
+            swell: 1.0,
             tempo: [92.0, 1.0],
             split: 4,
             span: [0, STEPS, 0],
@@ -608,13 +620,53 @@ impl Band {
         self.span = [0, s.steps, (s.tempo / 15.0).ceil() as usize * s.split];
         (self.place, self.step) = (0.0, None);
         self.lines.iter_mut().for_each(|l| l.open = false);
+        self.piece = None;
+        self.think();
+    }
+
+    /// What is on the stand.
+    fn score(&self) -> Score {
+        Score { page: self.page.clone(), steps: self.span[1], split: self.split, tempo: self.tempo[0] }
+    }
+
+    /// What there is to say about the piece, see [`insight::told`].
+    pub fn told(&self) -> String {
+        insight::told(&crate::reason::think(&self.score()), &insight::known(self.piece))
+    }
+
+    /// Think the piece through, or forget it.
+    fn think(&mut self) {
+        self.touches = if self.understands {
+            insight::touches(&crate::reason::think(&self.score()), &insight::known(self.piece))
+        } else {
+            Vec::new()
+        };
+    }
+
+    /// Play by what she understands, or as it is written.
+    pub fn understand(&mut self, on: bool) {
+        self.understands = on;
+        self.think();
+    }
+
+    /// Whether she does.
+    pub fn understands(&self) -> bool {
+        self.understands
+    }
+
+    /// How the beat of this step is played.
+    fn touch(&self, step: usize) -> Touch {
+        self.touches.get(step / self.split).copied().unwrap_or(Touch::PLAIN)
     }
 
     /// Concert `n` of [`CONCERTS`], in the way it is meant to be played.
     pub fn concert(&mut self, n: usize) {
-        let c = &CONCERTS[n.min(CONCERTS.len() - 1)];
+        let n = n.min(CONCERTS.len() - 1);
+        let c = &CONCERTS[n];
+        let thinks = core::mem::replace(&mut self.understands, false);
         self.stand(c.score());
-        self.turns = c.turns;
+        (self.turns, self.piece, self.understands) = (c.turns, Some(n), thinks);
+        self.think();
         (self.tempo, self.level, self.alone) = (c.tempo, c.levels, c.stops.1);
         self.part = c.parts.map(Part::at);
         self.stops = if self.alone { drawn(0) } else { c.stops.0 };
@@ -715,7 +767,11 @@ impl Band {
         let begins = step != self.step;
         self.step = step;
         if let (true, true, Some(s)) = (begins, self.alone, step) {
-            self.stops = self.turn(s).map_or_else(|| drawn(4 * (s - from) / (to - from)), |t| t.stops);
+            self.stops = match self.turn(s) {
+                Some(t) => t.stops,
+                None if self.touches.is_empty() => drawn(4 * (s - from) / (to - from)),
+                None => self.touch(s).stops,
+            };
         }
         let left = 1.0 - self.place.fract();
         for (v, l) in self.lines.iter_mut().enumerate() {
@@ -746,7 +802,8 @@ impl Band {
         // slowly faster, most of it late
         let gone = (self.place / (to - from) as f64).min(1.0);
         let faster = 1.0 + (self.tempo[1] - 1.0) * gone * gone;
-        let pace = self.turn(from + whole).map_or(1.0, |t| t.pace);
+        let pace =
+            self.turn(from + whole).map_or(1.0, |t| t.pace) * f64::from(self.touch((from + whole).min(to - 1)).pace);
         self.place += self.tempo[0] * pace * faster * self.split as f64 / 60_000.0;
         let long = (to - from + rest) as f64;
         if self.place >= long {
@@ -926,6 +983,11 @@ impl Band {
         self.whistle();
         self.strike();
         self.bow();
+        // where the stops are written down already, loudness is mostly theirs
+        let most = if self.turns.is_empty() { 1.6 } else { 1.12 };
+        let (was_swell, to) = (self.swell, self.step.map_or(1.0, |s| self.touch(s).swell.min(most)));
+        self.swell += 0.012 * (to - self.swell);
+        let swell = [was_swell, self.swell];
         let level: [[f32; 2]; PLAYERS] = core::array::from_fn(|w| [was[w] as f32, self.now[w] as f32]);
         // what still sounds from the note before hands over within 4 ms and not at once
         let before = self.share;
@@ -1001,6 +1063,8 @@ impl Band {
             for b in &self.bows {
                 add(b.line, 0.55 * share(b.line, Player::Strings) * (b.out[i][0] + b.out[i][1]), SEAT[b.line]);
             }
+            let swell = on(swell);
+            let (sum, far) = (sum.map(|y| swell * y), far.map(|y| swell * y));
             let back = self.hall.run([0, 1].map(|e| 0.7 * sum[e] + 0.3 * sum[1 - e] + far[e]));
             let dry = self.hall.dry;
             for (o, y) in o.iter_mut().zip([dry * sum[0] + back[0], dry * sum[1] + back[1]]) {
