@@ -104,15 +104,16 @@ impl Mix {
 /// The staging of STRADA I at a moment, in frames.
 pub fn circle_mix(frame: f64) -> Mix {
     let wide = Scene { spread: 12.0, ..Scene::default() };
+    let half = Scene { spread: 5.0, ..Scene::default() };
     let contact = Mix { chip: [0.5, 0.6, 0.8], wood: [1.0, 0.0, 0.0], world: 0.15, ..Mix::CHIP };
     let caught = Mix { chip: [0.35, 0.5, 0.7], wood: [0.5, 0.0, 0.0], bow: [0.7, 0.0, 0.0], world: 0.35, ..Mix::CHIP };
     let bowed =
         Mix { chip: [0.0, 0.2, 0.35], wood: [0.0; 3], bow: [1.0, 0.0, 0.0], world: 0.6, room: 0.5, ..Mix::CHIP };
     let slits = Mix { chip: [0.0; 3], bow: [1.0, 0.7, 0.0], plate: 0.35, world: 0.85, scene: wide, ..bowed };
     let at = |x: f64| Mix { scene: Scene { x, ..wide }, ..slits };
-    let climb = Mix { bow: [0.85, 0.8, 0.7], plate: 1.0, world: 1.0, room: 0.6, scene: Scene::default(), ..slits };
+    let climb = Mix { bow: [0.85, 0.8, 0.7], plate: 1.0, world: 1.0, room: 0.6, scene: half, ..slits };
     let ring = Mix { chip: [0.5, 0.8, 0.8], bow: [0.55, 0.8, 0.8], room: 0.7, ..climb };
-    let alone = Mix { chip: [0.0; 3], bow: [0.9, 0.9, 0.9], room: 0.9, ..climb };
+    let alone = Mix { scene: Scene::default(), chip: [0.0; 3], bow: [0.9, 0.9, 0.9], room: 0.9, ..climb };
     let keys = [
         (0.0, Mix::CHIP),
         (f64::from(ACTS[1]) - 50.0, Mix::CHIP),

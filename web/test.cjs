@@ -1,0 +1,145 @@
+// The packaged file in a real browser: node web/test.cjs
+const { chromium } = require("playwright");
+const assert = require("node:assert/strict");
+const path = require("node:path");
+
+const url = "file://" + path.resolve(__dirname, "../dist/strada.html");
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const tests = {
+  async "a piece starts, keeps time and follows the listener"(page) {
+    await page.click("#title .first");
+    await page.waitForFunction(() => sound.looks.length > 60, null, { timeout: 20000 });
+    assert.equal(await page.evaluate(() => sound.kind), "worklet");
+    const clock = () => page.evaluate(() => [sound.looks.at(-1).look[0], sound.looks.at(-1).at]);
+    const [a, t] = await clock();
+    await wait(1500);
+    const [b, u] = await clock();
+    assert(b > a + 0.5 && Math.abs(b - a - (u - t)) < 0.03, `${b - a} s of music in ${u - t} s`);
+    const box = page.viewportSize();
+    await page.mouse.move(box.width * 0.7, box.height * 0.62);
+    await page.mouse.down();
+    await wait(400);
+    const heard = await page.evaluate(() => sound.looks.at(-1).look.slice(6, 8));
+    await page.mouse.up();
+    assert(heard[0] > 0.3, `the listener did not move: ${[...heard]}`);
+    await page.click("#pause");
+    const still = await clock();
+    await wait(300);
+    assert.deepEqual(await clock(), still);
+  },
+
+  async "a take is the same take again, actions included"(page) {
+    const sums = await page.evaluate(async () => {
+      await play("lab");
+      const until = (ms) => new Promise((r) => { const i = setInterval(() => sound.ms() > ms && (clearInterval(i), r()), 20); });
+      await until(700);
+      sound.act(DO.openings, 1, 0, 0);
+      await until(1100);
+      sound.act(DO.touch, 1.6, 1, -0.02);
+      await until(1900);
+      pause(true);
+      const sum = async () => {
+        const file = await sound.again(() => {});
+        const b = new Int16Array((await file.arrayBuffer()).slice(44));
+        return [b.length, b.reduce((h, v) => (Math.imul(h, 31) + v) | 0, 7), b.some((v) => Math.abs(v) > 500)];
+      };
+      const one = await sum(), two = await sum();
+      sound.deeds.pop();
+      return { one, two, without: await sum(), deeds: sound.deeds.length };
+    });
+    assert.equal(sums.deeds, 1);
+    assert(sums.one[0] > 96 * 1800 && sums.one[2]);
+    assert.deepEqual(sums.one, sums.two);
+    assert.notEqual(sums.one[1], sums.without[1]);
+  },
+
+  async "without a worklet a worker plays on"(page) {
+    await page.evaluate(() => ((sound.forceWorker = true), play("lab")));
+    await page.waitForFunction(() => sound.ms() > 1800 && sound.looks.length > 120, null, { timeout: 30000 });
+    assert.equal(await page.evaluate(() => sound.kind), "worker");
+    const steps = await page.evaluate(() => sound.looks.slice(-60).map((l, i, a) => (i ? l.look[0] - a[i - 1].look[0] : 0.01)));
+    assert(steps.every((s) => Math.abs(s - 0.01) < 1e-3), "looks are missing");
+  },
+
+  async "the guest does not notice how it is shown"(page) {
+    const result = await page.evaluate(() => {
+      // one pilot for both machines: to the nearest prism, and the shield now and then
+      const pilot = (r, f) => {
+        let near = 500, at = 0;
+        for (let i = 1; i <= 6; i += 2) {
+          const dx = r[64 + i] + 256 * r[72 + i] - r[64];
+          if (r[80 + i] && dx > -12 && dx < near) [near, at] = [dx, r[80 + i]];
+        }
+        return (at ? (at > r[80] + 2 ? 2 : at < r[80] - 2 ? 1 : 0) : 0) | (f % 170 === 169 ? 16 : 0);
+      };
+      const ours = new World();
+      ours.launch();
+      const alone = lifted.machine(ours.prg, rows, labels);
+      [0, 16, 0].forEach((j) => alone.tick(j));
+      const notes = new Set();
+      let writes = 0;
+      for (let f = 0; f < 700; f++) {
+        const joy = pilot(alone.ram, f);
+        alone.tick(joy);
+        const { tell, deeds } = ours.tick(joy);
+        writes += tell.length / 3;
+        deeds.forEach((d) => notes.add(d[0]));
+        ours.things();
+        if (f % 25 === 0) vic.draw(ours.r, true, f);
+        for (let i = 0; i < 65536; i++) if (alone.ram[i] !== ours.r[i]) return { differs: [f, i] };
+      }
+      return { writes, notes: notes.size, prisms: ours.r[3] };
+    });
+    assert.equal(result.differs, undefined);
+    assert(result.writes > 500 && result.notes >= 5 && result.prisms > 3, JSON.stringify(result));
+  },
+
+  async "the game plays the violin"(page) {
+    await page.click('#title [data-go="game"]');
+    await page.evaluate(() => (($("machine").value = 100), $("machine").oninput()));
+    await page.waitForFunction(() => sound.ms() > 2500, null, { timeout: 30000 });
+    const r = await page.evaluate(() => ({ slips: sound.looks.at(-1).look[20], loud: Math.max(...sound.looks.map((l) => l.look[21])), lead: world.frames * 19.95 - sound.ms() }));
+    assert(r.slips > 200 && r.loud > 0.01, JSON.stringify(r));
+    assert(r.lead > 31, "the bow was told too late: " + r.lead);
+  },
+
+  async "it fits a phone"(page) {
+    await page.setViewportSize({ width: 360, height: 740 });
+    for (const go of ["circle", "game", "lab"]) {
+      await page.evaluate((g) => document.querySelector(`#title [data-go=${g}]`).onclick(), go);
+      await wait(250);
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), go);
+      for (const b of await page.$$("nav button:visible")) {
+        const { x, width } = await b.boundingBox();
+        assert(x >= 0 && x + width <= 360, go);
+      }
+    }
+  },
+};
+
+(async () => {
+  const browser = await chromium.launch({
+    args: ["--autoplay-policy=no-user-gesture-required", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"],
+  });
+  let failed = 0;
+  for (const [name, test] of Object.entries(tests)) {
+    const page = await browser.newPage({ viewport: { width: 640, height: 400 } });
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.route(/^https?:/, (r) => (errors.push("asked for " + r.request().url()), r.abort()));
+    try {
+      await page.goto(url);
+      await page.evaluate(() => (quality = 0.3)); // drawn by the processor here
+      await test(page);
+      assert.deepEqual(errors, []);
+      console.log("ok    ", name);
+    } catch (e) {
+      failed++;
+      console.log("FAILED", name, "\n", e.message, errors);
+    }
+    await page.close();
+  }
+  await browser.close();
+  process.exit(failed ? 1 : 0);
+})();
