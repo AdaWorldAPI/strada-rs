@@ -137,7 +137,8 @@ option { background: var(--night); }
       <button type="button" data-tab="facets">Facets</button>
     </div>
     <div id="lesson" class="row" data-in="practise" hidden>
-      <button type="button" id="practise">Practise these eight seconds</button>
+      <button type="button" id="practise">Practise 8 seconds</button>
+      <button type="button" id="all">Practise it all</button>
       <span id="passes" aria-hidden="true"></span><span id="progress" aria-live="polite"></span>
       <label class="row"><input id="before" type="checkbox"> As before practice</label>
       <span id="figuresBox" class="row push" hidden>Figures that return <span id="figures" class="row"></span></span>
@@ -154,6 +155,7 @@ option { background: var(--night); }
     <div id="memory" class="row" data-in="memory" hidden>
       <button type="button" id="recall">Close the recording, play from memory</button>
       <button type="button" id="save">Save what she knows</button>
+      <button type="button" id="keep" hidden>Keep it in lance-graph</button>
       <button type="button" id="carry">Starwake in this manner</button>
       <label class="row push" id="facetsBox"><input id="showFacets" type="checkbox"> The note's facets</label>
     </div>
@@ -171,6 +173,7 @@ option { background: var(--night); }
         <label class="row"><input type="radio" name="deck" value="wood"> Wood</label>
         <label class="row"><input type="radio" name="deck" value="chip"> Chip</label>
       </span>
+      <label class="row" id="songsBox" hidden>Songs she knows <select id="songs"></select></label>
       <button type="button" id="teach" class="push" hidden>Learn from this</button>
       <button type="button" id="tab" class="push">Listen to a tab</button>
     </div>

@@ -597,6 +597,27 @@ pub fn feels(row: &mut NodeRow, hand: &[u8; Muscle::BYTES]) {
     }
 }
 
+/// Facets of row 0 that hold the title, and how many bytes that are.
+const TITLE: core::ops::Range<usize> = PITCH..HELIX - 2;
+const LETTERS: usize = 12 * (TITLE.end - TITLE.start);
+
+/// Give the recording a title. What does not fit is left out.
+pub fn entitle(first: &mut NodeRow, title: &str) {
+    let end = title.floor_char_boundary(LETTERS);
+    let mut letters = [0; LETTERS];
+    letters[..end].copy_from_slice(&title.as_bytes()[..end]);
+    for (f, b) in TITLE.zip(letters.as_chunks::<12>().0) {
+        put(first, f, *b);
+    }
+}
+
+/// The title, if it has one.
+pub fn title(first: &NodeRow) -> Option<String> {
+    let letters: Vec<u8> = TITLE.filter_map(|f| facet(first, f)).flat_map(|f| f.payload()).collect();
+    let end = letters.iter().position(|b| *b == 0).unwrap_or(letters.len());
+    core::str::from_utf8(&letters[..end]).ok().filter(|t| !t.is_empty()).map(str::to_owned)
+}
+
 /// What the rows of a piece know of the violin, for an arm.
 pub fn feel(rows: &[NodeRow]) -> [u8; Muscle::BYTES] {
     let mut hand = [0; Muscle::BYTES];
@@ -694,6 +715,17 @@ mod tests {
         // rows that know nothing of it are still good
         let old = piece();
         assert!(check(&old).is_ok() && feel(&old) == [0; Muscle::BYTES]);
+    }
+
+    #[test]
+    fn a_recording_has_a_title() {
+        let mut rows = piece();
+        assert_eq!(title(&rows[0]), None);
+        entitle(&mut rows[0], "Dorisch, über Wasser");
+        assert_eq!(title(&rows[0]).as_deref(), Some("Dorisch, über Wasser"));
+        entitle(&mut rows[0], &"ü".repeat(200));
+        assert_eq!(title(&rows[0]).unwrap().len(), LETTERS);
+        assert!(check(&rows).is_ok());
     }
 
     #[test]

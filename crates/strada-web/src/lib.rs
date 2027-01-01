@@ -199,6 +199,31 @@ pub extern "C" fn hand_write() {
     KEPT.with_borrow_mut(|k| HAND.with_borrow(|hand| k.iter_mut().skip(1).for_each(|r| graph::feels(r, hand))));
 }
 
+/// Room for a title of `n` bytes in UTF-8. Returns where to write it.
+#[unsafe(no_mangle)]
+pub extern "C" fn letters(n: usize) -> usize {
+    TITLE.with_borrow_mut(|t| {
+        *t = vec![0; n];
+        t.as_ptr() as usize
+    })
+}
+
+/// Write it into the rows at [`keep`].
+#[unsafe(no_mangle)]
+pub extern "C" fn entitle() {
+    TITLE.with_borrow(|t| {
+        KEPT.with_borrow_mut(|k| {
+            if let (Some(first), Ok(t)) = (k.first_mut(), core::str::from_utf8(t)) {
+                graph::entitle(first, t);
+            }
+        });
+    });
+}
+
+thread_local! {
+    static TITLE: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+}
+
 /// Read them out of the rows at [`keep`].
 #[unsafe(no_mangle)]
 pub extern "C" fn hand_read() {

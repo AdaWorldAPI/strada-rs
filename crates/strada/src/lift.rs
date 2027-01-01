@@ -117,7 +117,7 @@ impl Lifter {
         for s in sung.iter_mut() {
             s.level -= top;
         }
-        strokes(sung);
+        strokes(sung, &self.thin);
         self.track
     }
 
@@ -306,9 +306,50 @@ fn best_path(score: &[f32], n: usize) -> Vec<Option<usize>> {
     path
 }
 
+/// Least rise in dB within 10 ms that a stroke has. The swelling of a vibrato of 16 dB at
+/// 6.5 Hz reaches 3.3.
+const BITE: f64 = 5.0;
+/// The same where the loudness of the looks shows no stroke.
+const SHARP: f64 = 9.0;
+
+/// The steepest rise within 10 ms around a look, in dB, of the voice at `hz`: its first
+/// four partials every millisecond, each heard for 6 ms or three periods.
+fn bite(thin: &[f64], look: usize, hz: f64) -> f64 {
+    const MS: usize = 48 / THIN;
+    let rate = RATE / THIN as f64;
+    let n = ((3.0 / hz).max(0.006) * rate) as usize;
+    let middle = look * HOP / THIN;
+    let loud: Vec<f64> = (0..90)
+        .map(|ms| {
+            let from = (middle + ms * MS) as i64 - (40 * MS + n / 2) as i64;
+            let power: f64 = (1..=4)
+                .map(|h| hz * f64::from(h))
+                .filter(|f| *f < 0.45 * rate)
+                .map(|f| {
+                    let (mut re, mut im) = (0.0, 0.0);
+                    for i in 0..n {
+                        let x = usize::try_from(from + i as i64).ok().and_then(|k| thin.get(k)).copied().unwrap_or(0.0);
+                        let w = 0.5 - 0.5 * (core::f64::consts::TAU * (i as f64 + 0.5) / n as f64).cos();
+                        let (sin, cos) = (core::f64::consts::TAU * f * i as f64 / rate).sin_cos();
+                        (re, im) = (re + w * x * cos, im + w * x * sin);
+                    }
+                    (re * re + im * im) / (n * n) as f64
+                })
+                .sum();
+            10.0 * (power + 1e-10).log10()
+        })
+        .collect();
+    // a crackle is gone as fast as it came, a tone stays
+    loud.windows(31).map(|w| w[10..].iter().copied().fold(f64::MAX, f64::min) - w[0]).fold(0.0, f64::max)
+}
+
 /// Mark where the bow was set anew: at the start of every phrase, and where the line
 /// swells by several dB after a dip, more readily if the pitch leaps there too.
-fn strokes(sung: &mut [Sung]) {
+///
+/// A strong vibrato makes a violin swell and fade several times a second as deep as that.
+/// So where the pitch stays, the voice itself is looked at closely: a bow bites, and a
+/// vibrato does not.
+fn strokes(sung: &mut [Sung], thin: &[f64]) {
     let level: Vec<f32> = sung.iter().map(|s| s.level).collect();
     let mut last = -100i64;
     let mut quiet = 0usize;
@@ -329,7 +370,13 @@ fn strokes(sung: &mut [Sung]) {
         let rises = t > 0 && level[t] > level[t - 1];
         let set = rises && peak - dip > if leap { 5.0 } else { 7.0 };
         // a stroke that has just begun still swells, and without a new pitch that is no other
-        if fresh || set && t as i64 - last >= if leap { 9 } else { 13 } {
+        let apart = t as i64 - last >= if leap { 9 } else { 11 };
+        let struck = || {
+            let steep = bite(thin, t, f64::from(sung[t].hz));
+            steep > if set { BITE } else { SHARP }
+        };
+        // a voice that stays has to bite; quick strokes leave no valley that 10 ms could show
+        if fresh || apart && if leap { set } else { rises && past > 0.0 && struck() } {
             sung[t].stroke = true;
             last = t as i64;
         }
@@ -408,6 +455,41 @@ mod tests {
         }
         let company = right(&Track::of(&pcm), &told);
         assert!(company > 0.75, "{company}");
+    }
+
+    /// A violin tone of `seconds`, its loudness swinging by `deep` dB with a vibrato of
+    /// 6.5 Hz and 25 cents, or struck anew `strokes` times a second.
+    fn held(seconds: f64, deep: f64, strokes: Option<f64>) -> Vec<f32> {
+        let mut phase = 0.0;
+        (0..(RATE * seconds) as usize)
+            .map(|i| {
+                let t = i as f64 / RATE;
+                let turn = (core::f64::consts::TAU * 6.5 * t).sin();
+                phase += 987.8 * 2f64.powf(if strokes.is_some() { 0.0 } else { 25.0 / 1200.0 * turn }) / RATE;
+                let loud = match strokes {
+                    // the bow stops and bites again: 15 ms up, and a fall before the next
+                    Some(n) => {
+                        let u = (t * n).fract() / n;
+                        (u / 0.015).min(1.0) * ((1.0 / n - u) / 0.030).clamp(0.05, 1.0)
+                    }
+                    None => 10f64.powf(0.5 * deep * (turn - 1.0) / 20.0) * (t / 0.03).min(1.0),
+                };
+                let x: f64 = (1..9).map(|k| (core::f64::consts::TAU * phase * f64::from(k)).sin() / f64::from(k)).sum();
+                (0.1 * loud * x) as f32
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_swelling_tone_is_one_stroke_and_quick_strokes_are_many() {
+        for deep in [4.0, 8.0, 12.0, 16.0] {
+            let n = Track::of(&held(3.0, deep, None)).sung.iter().filter(|s| s.stroke).count();
+            assert_eq!(n, 1, "{deep} dB of vibrato heard as strokes");
+        }
+        for speed in [3.0, 5.0, 6.5, 7.5] {
+            let n = Track::of(&held(3.0, 0.0, Some(speed))).sung.iter().filter(|s| s.stroke).count();
+            assert!((n as f64 - 3.0 * speed).abs() <= 2.0, "{n} strokes at {speed} a second");
+        }
     }
 
     #[test]

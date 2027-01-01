@@ -291,15 +291,23 @@ class Desk {
     while (r < this.knots.length / 6 && this.knots[6 * r] <= look) r++;
     return r;
   }
-  // the graph as a file: the rows as they are, 512 bytes each
-  save() {
+  // the graph as it is kept: the rows as they are, 512 bytes each, with her seed, what
+  // practice has proved to her arm, and the title
+  known() {
     // with what her arm has felt since
     const w = this.w;
     this.lay(this.kept || this.rows);
     new Uint8Array(w.memory.buffer, w.hand_at(), this.hand.length).set(this.hand);
     w.hand_write();
+    const title = new TextEncoder().encode(this.name);
+    new Uint8Array(w.memory.buffer, w.letters(title.length), title.length).set(title);
+    w.entitle();
     const r = new Uint8Array(w.memory.buffer, w.kept_at(), (this.kept || this.rows).length).slice();
     new DataView(r.buffer).setUint32(16 * 27 + 12, seed, true);
+    return r;
+  }
+  save() {
+    const r = this.known();
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([r], { type: "application/octet-stream" }));
     a.download = `${this.name}.noderows`;
@@ -332,31 +340,62 @@ class Desk {
     }
     this.loop = [from, to];
     this.passes = [];
-    const coach = (this.coach = new Worker(URL.createObjectURL(new Blob([coachMain.toString(), "\ncoachMain()"], { type: "text/javascript" }))));
+    this.coach = [this.lecture(from, to, 6, (distance) => this.passes.push(distance), () => (this.coach = null))];
+    this.cue(from / 100 - 0.4);
+  }
+  // The whole piece, stretch after stretch, several at once where there are processors
+  // for it. What was practised before stays; the music goes on meanwhile.
+  practiseAll() {
+    this.rest();
+    const cuts = [0];
+    for (let i = 0; i < this.knots.length; i += 6) if (this.knots[i] - cuts.at(-1) >= 800) cuts.push(this.knots[i]);
+    if (this.n - cuts.at(-1) < 300 && cuts.length > 1) cuts.pop();
+    cuts.push(this.n);
+    const whole = (this.whole = { of: cuts.length - 1, done: 0, first: 0, best: 0 });
+    let next = 0;
+    this.coach = [];
+    const go = () => {
+      if (this.whole !== whole || next >= whole.of) return;
+      const [from, to] = [cuts[next], cuts[++next]];
+      let [first, best] = [0, 9];
+      const one = this.lecture(from, to, 3, (d) => ((first ||= d), (best = Math.min(best, d))), () => {
+        this.coach = this.coach?.filter((c) => c !== one);
+        whole.first += first;
+        whole.best += best;
+        if (++whole.done === whole.of) this.coach = null;
+        else go();
+      });
+      this.coach.push(one);
+    };
+    for (let k = clamp((navigator.hardwareConcurrency || 2) - 2, 1, 4); k--; ) go();
+  }
+  // somebody who practises one stretch in the background
+  lecture(from, to, passes, heard, over) {
+    const coach = new Worker(URL.createObjectURL(new Blob([coachMain.toString(), "\ncoachMain()"], { type: "text/javascript" })));
     coach.onmessage = ({ data }) => {
       if (data.over) {
         coach.terminate();
-        this.coach = null;
+        over();
       } else {
-        this.passes.push(data.distance);
         this.learn(from, to, data);
         this.feels(data.hand);
+        heard(data.distance);
       }
       this.onpass?.();
     };
     coach.onerror = () => this.rest();
-    coach.postMessage({ binary: this.sound.binary, lanes: this.lanes.slice(4 * from, 4 * to), passes: 6, hand: this.hand });
-    this.cue(from / 100 - 0.4);
+    coach.postMessage({ binary: this.sound.binary, lanes: this.lanes.slice(4 * from, 4 * to), passes, hand: this.hand });
+    return coach;
   }
   rest() {
-    this.coach?.terminate();
-    this.coach = this.loop = null;
+    this.coach?.forEach((c) => c.terminate());
+    this.coach = this.loop = this.whole = null;
   }
   // put the practised stretch into the whole part; it is heard from the next round on
   learn(from, to, { writes, rows }) {
     const cycle = (look) => (0.3 + look / 100) * 985248,
       [a, b] = [cycle(from), cycle(to)],
-      old = this.plain,
+      old = this.better || this.plain,
       out = [],
       state = new Map();
     let i = 0;
@@ -370,7 +409,7 @@ class Desk {
     for (const [reg, v] of state) out.push(b, reg, v);
     for (; i < old.length; i += 3) out.push(old[i], old[i + 1], old[i + 2]);
     this.better = Float64Array.from(out);
-    this.learned = { from, to, knots: notesOf(rows) };
+    this.learned = [...(this.learned || []).filter((l) => l.to <= from || l.from >= to), { from, to, knots: notesOf(rows) }];
     // and the notes know it: from facet 17 on a row is about playing and learning
     const mine = new Map();
     for (let r = 1; r < rows.length / 512; r++) mine.set(from + rail(rows, r, 2, 0), r);
@@ -656,7 +695,6 @@ class Monitor {
     line("#ffc65c", 2.5, hers.map((p) => [p[0], p[6]]));
     // the graph: notes in order, and arcs to where the same figure was before
     const near = (off) => `hsl(${Math.round(44 - 40 * clamp(off * 1.6 - 0.2, 0, 1))} 95% 66%)`;
-    const learned = desk.learned;
     for (let i = 0; i < desk.knots.length; i += 6) {
       const [a, b, midi, set, same] = desk.knots.subarray(i, i + 5);
       if (b < first || a > first + 600) continue;
@@ -678,7 +716,8 @@ class Monitor {
       g.fillStyle = "#f0e9dc";
       g.fill();
     }
-    if (learned && learned.to > first && learned.from < first + 600) {
+    for (const learned of desk.learned || []) {
+      if (learned.to <= first || learned.from >= first + 600) continue;
       g.fillStyle = "rgb(255 198 92 / .09)";
       g.fillRect(X(learned.from), 0, X(learned.to) - X(learned.from), high);
       for (let i = 0; i < learned.knots.length; i += 6) {

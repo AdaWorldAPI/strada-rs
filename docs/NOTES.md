@@ -376,6 +376,30 @@ itself 0.2 to 0.4 dB less exactly. So it has to prove itself: she keeps it only 
 pass that came closest, and where it makes a new passage worse she begins without it.
 Keeping slow and fast strokes apart was tried and made held tones slip 1.28 times a period.
 
+## Songs that are kept
+
+`server/` serves the page and keeps songs for whoever has the key, in lance-graph's own
+cycle store: a note is a row of 512 bytes, a song is an owner, saving it is one cycle and
+so one version. `web/kept.cjs` learns a song, keeps it, ends the server, starts it again
+and plays the song from memory. Only rows are kept, never the sound of a recording. The
+server is not part of the workspace, because lance-graph's storage needs lance-graph and
+ndarray checked out beside this repository, and about seven minutes here to compile.
+
+## A swelling tone is not a row of strokes
+
+A violinist's vibrato swells and fades six or seven times a second, and every swell was
+taken for a new stroke: a made-up tone of 3 s with 8 dB of it had twenty. Looks are 10 ms
+apart and each hears 64 ms, so a slow swell and a bite look the same there. Where the
+pitch stays, the voice itself is now looked at every millisecond: a stroke rises by more
+than 5 dB within 10 ms and stays up for another 20, a vibrato of 16 dB reaches 3.3. The
+same look finds strokes so quick that the looks show no valley between them. On two old
+recordings there are now 6 and 72 strokes where there were 7 and 80; nobody has counted
+the true ones.
+
+Tritones as votes for a key were tried, as a pair of fixed tones that only one key of each
+mode has. Home and mode were right 16 times of 22 instead of 15, but 70 % of the time
+instead of 72. Not kept.
+
 ## The way through the keys
 
 `harmony.rs` hears the whole recording and then reads every second from both sides. The

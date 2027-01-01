@@ -126,6 +126,7 @@ async function onDesk(what) {
     };
     await what(desk);
     enter("music");
+    shelf.look();
     $("name").textContent = desk.name;
     $("strip").hidden = !!desk.tab;
     if (show0 === 0 && !chosen) turnTo(1);
@@ -175,21 +176,26 @@ function harmony() {
 
 // the practice, as far as it has come
 function lesson() {
-  const { passes = [], loop, coach, figures } = desk;
+  const { passes = [], loop, whole, coach, figures } = desk;
   show("lesson", !!desk.lanes && !desk.kept);
   show("teach", !!desk.tab);
   $("teach").textContent = desk.lesson ? "That is enough" : "Learn from this";
   show("memory", !!desk.lanes);
   harmony();
   show("recall", !desk.kept);
+  show("keep", shelf.there);
+  show("songsBox", shelf.there);
   show("feelings", !!desk.kept);
   show("fader", !desk.kept);
   show("splitter", !desk.kept);
   show("onlyBox", !!desk.part && !desk.kept);
-  $("practise").textContent = loop ? "Stop the loop" : "Practise these eight seconds";
+  $("all").textContent = whole && coach ? "Stop practising" : "Practise it all";
+  $("practise").textContent = loop ? "Stop the loop" : "Practise 8 seconds";
   const best = Math.min(...passes);
   $("passes").innerHTML = passes.map((d) => `<i style="height:${Math.round(clamp(d / 0.7, 0.05, 1) * 100)}%"${d === best ? ' class="best"' : ""}></i>`).join("");
-  $("progress").textContent = !passes.length
+  $("progress").textContent = whole
+    ? `${coach ? `${whole.done} of ${whole.of} stretches` : "Done"}${whole.done ? `: ${Math.max(0, Math.round(100 * (1 - whole.best / whole.first)))} % closer to the recording` : ""}`
+    : !passes.length
     ? coach ? "She plays it once as it is" : ""
     : `${coach ? `Pass ${passes.length}` : "Done"}: ${passes.length > 1 ? `${Math.max(0, Math.round(100 * (1 - best / passes[0])))} % closer to the recording` : "first take heard"}`;
   const key = (figures || []).join();
@@ -655,6 +661,7 @@ $("practise").onclick = () => {
   const t = desk.place() * 100;
   desk.practise(t - 400, t + 400);
 };
+$("all").onclick = () => (desk.whole && desk.coach ? desk.rest() : desk.practiseAll());
 $("figures").onclick = (e) => {
   const b = e.target.closest("[data-from]");
   if (b) desk.practise(+b.dataset.from, Math.min(+b.dataset.to, +b.dataset.from + 1200));
@@ -665,6 +672,60 @@ $("before").onchange = () => {
 };
 $("recall").onclick = () => onDesk((d) => d.remember((d.kept || d.rows).slice(), `${d.name}, from memory`));
 $("save").onclick = () => desk.save();
+// ---- songs kept by the server, as rows in lance-graph: only where there is one that
+// keeps any, and only for whoever has its key
+const shelf = {
+  there: false,
+  songs: [],
+  async ask(path, body) {
+    const key = localStorage.getItem("strada-key") || "";
+    const r = await fetch(path, { method: body ? "POST" : "GET", body, headers: { Authorization: `Bearer ${key}` } });
+    if (r.status === 401) {
+      const given = prompt(key ? "That was not the key. The key of this server:" : "The key of this server:");
+      if (!given) throw Error("Without the key nothing can be kept or opened here.");
+      localStorage.setItem("strada-key", given.trim());
+      return this.ask(path, body);
+    }
+    if (!r.ok) throw Error((await r.text()) || "The server did not answer.");
+    return r;
+  },
+  // is there a server that keeps songs? It says so without a key
+  async look() {
+    if (this.asked || !location.protocol.startsWith("http")) return;
+    this.asked = true;
+    const r = await fetch("/songs").catch(() => null);
+    this.there = r?.status === 401;
+    if (this.there && localStorage.getItem("strada-key")) await this.list().catch(() => {});
+  },
+  async list() {
+    const all = new DataView(await (await this.ask("/songs")).arrayBuffer());
+    this.songs = [];
+    for (let at = 0; at < all.byteLength; at += 524) {
+      const first = new Uint8Array(all.buffer, at + 12, 512);
+      const letters = [3, 4, 5, 6, 7, 8, 9, 10, 11].flatMap((f) => [...first.subarray(16 * f + 4, 16 * f + 16)]);
+      const title = new TextDecoder().decode(new Uint8Array(letters.slice(0, [...letters, 0].indexOf(0))));
+      this.songs.push({ id: all.getUint32(at, true), notes: all.getUint32(at + 4, true), title: title || "Without a title" });
+    }
+    const one = (text, value) => Object.assign(document.createElement("option"), { textContent: text, value });
+    $("songs").replaceChildren(one(this.songs.length ? "Choose one" : "None yet", ""), ...this.songs.map((s) => one(`${s.title}, ${s.notes} notes`, s.id)));
+  },
+};
+$("keep").onclick = () =>
+  onDesk(async (d) => {
+    const title = prompt("What is it called?", d.name.replace(/, from memory$/, ""));
+    if (!title) return;
+    d.name = title.trim();
+    await shelf.ask("/songs", d.known());
+    await shelf.list();
+    $("keep").textContent = "Kept";
+    setTimeout(() => ($("keep").textContent = "Keep it in lance-graph"), 2500);
+  });
+$("songs").onfocus = () => shelf.songs.length || onDesk(() => shelf.list());
+$("songs").onchange = () =>
+  onDesk(async (d) => {
+    const song = shelf.songs.find((s) => s.id === +$("songs").value);
+    if (song) d.remember(new Uint8Array(await (await shelf.ask(`/songs/${song.id}`)).arrayBuffer()), song.title);
+  });
 $("carry").onclick = () => onDesk((d) => d.carry());
 for (const f of document.querySelectorAll("[data-feel]")) f.onchange = () => (($("rotor").textContent = f.max === "25" ? f.value / 100 : $("rotor").textContent), desk.feel(...[...document.querySelectorAll("[data-feel]")].map((f) => f.value / 100)));
 $("monitor").onclick = (e) => {

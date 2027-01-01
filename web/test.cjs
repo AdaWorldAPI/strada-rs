@@ -178,7 +178,7 @@ const tests = {
       const w = desk.writes;
       let sorted = true;
       for (let i = 3; i < w.length; i += 3) sorted &&= w[i] >= w[i - 3];
-      return { sorted, loop: desk.loop, place: desk.place(), notes: desk.learned.knots.length / 6,
+      return { sorted, loop: desk.loop, place: desk.place(), notes: desk.learned[0].knots.length / 6,
         // the stretch has all facets now, the rest those of the recording
         facets: [1, desk.rowAt(450)].map((r) => [...Array(32).keys()].filter((f) => desk.rows[512 * r + 16 * f + 1]).length), all: desk.passes.every((d) => d > 0 && d < 2), other: desk.better !== desk.plain };
     });
@@ -226,6 +226,27 @@ const tests = {
     assert.deepEqual(await way(), first);
     assert(await page.evaluate(() => desk.hand.some((h) => h)), "the arm has forgotten");
     await page.waitForFunction(() => /^0:\d\d D Dorian/.test($("sections").textContent) && /Bass 1 4/.test($("stands").textContent), null, { timeout: 10000 });
+  },
+
+  async "the whole piece is practised, and every stretch stays better"(page) {
+    await page.evaluate(fiddler);
+    await page.waitForFunction(() => desk.lanes, null, { timeout: 60000 });
+    // one stretch first, then everything in short ones
+    await page.evaluate(() => desk.practise(0, 250));
+    await page.waitForFunction(() => desk.passes.length >= 2, null, { timeout: 60000 });
+    const alone = await page.evaluate(() => desk.better.length && desk.learned.length);
+    assert.equal(alone, 1);
+    await page.evaluate(() => $("all").onclick());
+    await page.waitForFunction(() => desk.whole?.done === desk.whole?.of, null, { timeout: 110000 });
+    const r = await page.evaluate(() => {
+      const spans = desk.learned.map((l) => [l.from, l.to]).sort((a, b) => a[0] - b[0]);
+      const w = desk.writes;
+      let sorted = true;
+      for (let i = 3; i < w.length; i += 3) sorted &&= w[i] >= w[i - 3];
+      const practised = [...Array(desk.rows.length / 512 - 1).keys()].filter((i) => desk.rows[512 * (i + 1) + 16 * 31 + 1]).length;
+      return { spans, n: desk.n, sorted, practised, notes: desk.rows.length / 512 - 1, whole: desk.whole, text: $("progress").textContent };
+    });
+    assert(r.sorted && r.spans[0][0] === 0 && r.spans.at(-1)[1] === r.n && r.practised >= r.notes - 1 && r.whole.best <= r.whole.first && !r.coach, JSON.stringify(r));
   },
 
   async "the part she plays can be faded alone"(page) {
@@ -413,7 +434,9 @@ const tests = {
   },
 };
 
-(async () => {
+module.exports = { fiddler };
+if (require.main === module)
+  (async () => {
   const browser = await chromium.launch({
     args: ["--autoplay-policy=no-user-gesture-required", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"],
   });

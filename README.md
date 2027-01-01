@@ -36,6 +36,12 @@ ndarray and C64-rs are fetched at pinned revisions and called, not copied.
 
 `Dockerfile` builds the page and serves it as one static file.
 
+The page needs no server. `server/` serves it and can keep songs she has learnt, as rows in
+lance-graph: `STRADA_KEEP` is a folder that outlives the process, on Railway the volume,
+and `STRADA_KEY` the key that whoever lists, opens or saves songs has to know. Without a
+key nobody can. It needs lance-graph and ndarray checked out beside this repository; the
+`Dockerfile` does that.
+
 ## How it hangs together
 
 ```text

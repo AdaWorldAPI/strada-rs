@@ -1,7 +1,7 @@
-target
-dist
-out
-node_modules
-.venv
+**/target
 .git
+.venv
+dist
 docs
+node_modules
+out
