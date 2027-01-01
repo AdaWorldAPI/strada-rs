@@ -28,6 +28,18 @@ class Desk {
     this.played = []; // [look, Hz meant, speed, force, contact, loudness, Hz heard]
     setInterval(() => this.round(), 400); // also while nobody looks and nothing is drawn
     this.w = new WebAssembly.Instance(new WebAssembly.Module(sound.binary)).exports;
+    // What her bow arm knows of the violin: for every tone how little force holds it, up
+    // and down, as far as practice has proved it. It belongs to the arm and not to a piece, so it stays for the next one.
+    this.hand = new Uint8Array(this.w.hand_len());
+  }
+  feels(hand) {
+    hand.forEach((b, i) => b && (this.hand[i] = b));
+  }
+  // rows where the instrument can read them
+  lay(rows) {
+    const w = this.w,
+      to = w.keep(rows.length / 512);
+    new Uint8Array(w.memory.buffer, to, rows.length).set(rows);
   }
   // ---- from memory: rows that were kept, and no recording at all
   // The notes as she keeps them. Bytes 4.. of facet 27 in row 0 are the recipe; its
@@ -48,6 +60,8 @@ class Desk {
     }
     this.eject();
     this.kept = rows;
+    this.w.hand_read();
+    this.feels(new Uint8Array(this.w.memory.buffer, this.w.hand_at(), this.hand.length).slice());
     this.name = name;
     seed = new DataView(rows.buffer, rows.byteOffset).getUint32(16 * 27 + 12, true) || seed;
     this.take(n);
@@ -56,9 +70,8 @@ class Desk {
   }
   // what the instrument makes of the kept rows, with this feeling
   recall() {
-    const w = this.w,
-      to = w.keep(this.kept.length / 512);
-    new Uint8Array(w.memory.buffer, to, this.kept.length).set(this.kept);
+    const w = this.w;
+    this.lay(this.kept);
     const wrong = w.recall(...this.feeling);
     if (wrong) throw Error(new TextDecoder().decode(new Uint8Array(w.memory.buffer, w.complaint(), wrong)));
     const n = w.looks(),
@@ -75,6 +88,7 @@ class Desk {
   take(data) {
     Object.assign(this, data);
     this.knots = notesOf(this.rows);
+    this.harmony = this.standing();
     this.strokes = [];
     for (let i = 0; i < this.n; i++) if (this.lanes[4 * i + 3]) this.strokes.push(i);
     this.plain = this.writes;
@@ -83,6 +97,24 @@ class Desk {
       this.tape = { duration: this.n / 100 + 0.8 };
       this.channels = [[], []];
     }
+  }
+  // the sections of the piece: first and last look, key, states, and the steps the bass
+  // takes above home
+  standing() {
+    const out = [],
+      w = this.w;
+    this.lay(this.rows);
+    for (let r = 1; r < this.rows.length / 512; r++) {
+      const at = w.stands(r),
+        [known, home, mode, sure, a, b, c, bass, first] = new Float32Array(w.memory.buffer, at, 9);
+      if (!known) continue;
+      const span = this.knots.subarray(6 * r - 6, 6 * r - 4);
+      let s = out.at(-1);
+      if (s?.first !== first) out.push((s = { first, from: span[0], home, mode, sure, near: [a, b, c].filter(Boolean), bass: [] }));
+      s.to = span[1];
+      if (bass >= 0 && s.bass.at(-1) !== bass) s.bass.push(bass);
+    }
+    return out;
   }
   feel(...feeling) {
     this.feeling = feeling;
@@ -93,10 +125,8 @@ class Desk {
   }
   // the melody of Starwake, played the way these notes were played
   carry() {
-    const w = this.w,
-      rows = this.kept || this.rows,
-      to = w.keep(rows.length / 512);
-    new Uint8Array(w.memory.buffer, to, rows.length).set(rows);
+    const w = this.w;
+    this.lay(this.kept || this.rows);
     const n = w.carry_over(30);
     if (!n) throw Error("There is nobody to learn from yet.");
     this.remember(new Uint8Array(w.memory.buffer, w.kept_at(), 512 * n).slice(), `Starwake, in the manner of ${this.name}`);
@@ -263,7 +293,12 @@ class Desk {
   }
   // the graph as a file: the rows as they are, 512 bytes each
   save() {
-    const r = (this.kept || this.rows).slice();
+    // with what her arm has felt since
+    const w = this.w;
+    this.lay(this.kept || this.rows);
+    new Uint8Array(w.memory.buffer, w.hand_at(), this.hand.length).set(this.hand);
+    w.hand_write();
+    const r = new Uint8Array(w.memory.buffer, w.kept_at(), (this.kept || this.rows).length).slice();
     new DataView(r.buffer).setUint32(16 * 27 + 12, seed, true);
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([r], { type: "application/octet-stream" }));
@@ -305,11 +340,12 @@ class Desk {
       } else {
         this.passes.push(data.distance);
         this.learn(from, to, data);
+        this.feels(data.hand);
       }
       this.onpass?.();
     };
     coach.onerror = () => this.rest();
-    coach.postMessage({ binary: this.sound.binary, lanes: this.lanes.slice(4 * from, 4 * to), passes: 6 });
+    coach.postMessage({ binary: this.sound.binary, lanes: this.lanes.slice(4 * from, 4 * to), passes: 6, hand: this.hand });
     this.cue(from / 100 - 0.4);
   }
   rest() {
@@ -388,6 +424,7 @@ class Desk {
   enter() {
     if (!this.writes) return;
     this.sound.start(PIECE.live, seed);
+    this.sound.send({ hand: this.hand });
     this.perform();
     const id = this.sound.id;
     this.sound.onfirst = (at, look) => {

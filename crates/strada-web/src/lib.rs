@@ -7,8 +7,10 @@ use lance_graph_contract::canonical_node::{NodeGuid, NodeRow};
 use std::cell::{Cell, RefCell};
 use std::sync::LazyLock;
 use strada::FRAME;
+use strada::bow::Muscle;
 use strada::director::{Director, Piece};
 use strada::graph;
+use strada::harmony::Listener;
 use strada::lift::{Lifter, Sung, Track};
 use strada::passage::{Coach, Passage};
 use strada::performer::{self, Performer};
@@ -168,6 +170,41 @@ thread_local! {
     static ATTENTION: RefCell<Option<Box<Attention>>> = const { RefCell::new(None) };
 }
 
+thread_local! {
+    static HAND: RefCell<[u8; Muscle::BYTES]> = const { RefCell::new([0; Muscle::BYTES]) };
+}
+
+/// Where the bytes of a bow arm's memory lie, [`hand_len`] of them. They are only moved
+/// by the functions below, by [`meet`] and [`practise`].
+#[unsafe(no_mangle)]
+pub extern "C" fn hand_at() -> usize {
+    HAND.with_borrow(|h| h.as_ptr() as usize)
+}
+
+/// Bytes of it.
+#[unsafe(no_mangle)]
+pub extern "C" fn hand_len() -> usize {
+    Muscle::BYTES
+}
+
+/// The first player learns them.
+#[unsafe(no_mangle)]
+pub extern "C" fn hand_give() {
+    with(|h| HAND.with_borrow(|hand| h.director.stage.hand(0).recall(hand)));
+}
+
+/// Write them into the rows at [`keep`].
+#[unsafe(no_mangle)]
+pub extern "C" fn hand_write() {
+    KEPT.with_borrow_mut(|k| HAND.with_borrow(|hand| k.iter_mut().skip(1).for_each(|r| graph::feels(r, hand))));
+}
+
+/// Read them out of the rows at [`keep`].
+#[unsafe(no_mangle)]
+pub extern "C" fn hand_read() {
+    KEPT.with_borrow(|k| HAND.set(graph::feel(k)));
+}
+
 /// Forget what was heard. Returns where 10 ms of mono sound have to be written.
 #[unsafe(no_mangle)]
 pub extern "C" fn attentive() -> usize {
@@ -218,6 +255,7 @@ pub extern "C" fn labels() -> usize {
 struct Desk {
     pcm: Vec<f32>,
     lifter: Lifter,
+    listener: Listener,
     track: Track,
     lanes: Vec<f32>,
     sure: Vec<u8>,
@@ -244,11 +282,27 @@ pub extern "C" fn desk(n: usize) -> usize {
 #[unsafe(no_mangle)]
 pub extern "C" fn lift() -> f64 {
     DESK.with_borrow_mut(|d| {
+        // first the keys, a minute at a time, then the line
+        const MINUTE: usize = 6_000;
+        const KEYS: f64 = 0.2;
         if !d.pcm.is_empty() {
-            d.lifter = Lifter::new(&core::mem::take(&mut d.pcm));
+            let (hops, _) = d.pcm.as_chunks::<{ strada::reader::HOP }>();
+            let at = d.listener.looks();
+            if at == 0 {
+                d.lifter = Lifter::new(&d.pcm);
+            }
+            hops.iter().skip(at).take(MINUTE).for_each(|x| d.listener.hear(x));
+            let now = d.listener.looks();
+            if now < hops.len() {
+                return KEYS * now as f64 / hops.len() as f64;
+            }
+            d.pcm = Vec::new();
         }
         d.lifter.more();
         let done = d.lifter.done();
+        if done < 1.0 {
+            return KEYS + (1.0 - KEYS) * done;
+        }
         if done >= 1.0 {
             d.track = core::mem::take(&mut d.lifter).finish();
             d.lanes =
@@ -257,6 +311,7 @@ pub extern "C" fn lift() -> f64 {
             let tune = d.track.tune(Clock::Pal, 0);
             d.writes = tune.iter().flat_map(|w| [w.cycle as f64, f64::from(w.reg), f64::from(w.value)]).collect();
             d.rows = graph::rows(&Passage::new(d.track.clone()));
+            core::mem::take(&mut d.listener).finish().write(&mut d.rows);
         }
         done
     })
@@ -283,6 +338,26 @@ pub extern "C" fn rows() -> usize {
 #[unsafe(no_mangle)]
 pub extern "C" fn rows_at() -> usize {
     DESK.with_borrow(|d| d.rows.as_ptr() as usize)
+}
+
+thread_local! {
+    static STANDS: RefCell<[f32; 9]> = const { RefCell::new([0.0; 9]) };
+}
+
+/// Where the note of a row at [`keep`] stands in the harmony: whether that is known,
+/// home, mode, how sure, three named states, the bass in semitones above home or -1, and
+/// the row of the first note of the section. Returns the address of nine floats.
+#[unsafe(no_mangle)]
+pub extern "C" fn stands(row: usize) -> usize {
+    let s = KEPT.with_borrow(|k| k.get(row).and_then(graph::standing));
+    STANDS.with_borrow_mut(|out| {
+        *out = s.map_or([0.0; 9], |s| {
+            let near = s.near.map(f32::from);
+            let bass = s.bass.map_or(-1.0, |b| b as f32);
+            [1.0, s.home as f32, s.mode as f32, s.sure as f32, near[0], near[1], near[2], bass, s.first as f32]
+        });
+        out.as_ptr() as usize
+    })
 }
 
 /// Where 100 ms of interleaved stereo up to the middle of a note have to be written.
@@ -438,6 +513,7 @@ fn show(coach: &Coach) {
         d.writes = tune.iter().flat_map(|w| [w.cycle as f64, f64::from(w.reg), f64::from(w.value)]).collect();
         d.rows = coach.graph();
     });
+    HAND.set(coach.best().hand);
 }
 
 /// Begin to practise the looks written there. Returns how far the plain hand is from
@@ -448,7 +524,9 @@ pub extern "C" fn meet() -> f32 {
         let look = |l: &[f32; 4]| Sung { hz: l[0], level: l[1], bright: l[2], clear: 1.0, stroke: l[3] > 0.0 };
         d.lanes.as_chunks::<4>().0.iter().map(look).collect()
     });
-    let coach = Coach::new(Passage::new(Track { sung, picture: Vec::new() }));
+    let mut passage = Passage::new(Track { sung, picture: Vec::new() });
+    passage.hand = HAND.with_borrow(|h| *h);
+    let coach = Coach::new(passage);
     show(&coach);
     let d = coach.distance;
     COACH.set(Some(coach));

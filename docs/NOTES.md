@@ -365,6 +365,36 @@ than plain cents was not tested. Cents would be shorter.
 Rows are written and read in memory and as a file. Nothing goes through lance-graph's
 `persist_cycle` yet, and no lane uses Codec9.
 
+## What the arm knows
+
+The hand's memory of how little force holds a tone goes from pass to pass of practice,
+into the rows (four bytes behind the corrections of a note) and back, and stays for the
+next recording. It was hoped to make her better. On two old recordings it does not: mean
+over eight players of the distance from the recording, in percent, fresh and with memory
+40.6 and 41.0, 26.8 and 27.6, and of the next passage 47.0 and 46.8. A tone also repeats
+itself 0.2 to 0.4 dB less exactly. So it has to prove itself: she keeps it only from the
+pass that came closest, and where it makes a new passage worse she begins without it.
+Keeping slow and fast strokes apart was tried and made held tones slip 1.28 times a period.
+
+## The way through the keys
+
+`harmony.rs` hears the whole recording and then reads every second from both sides. The
+sections are the likeliest path through 72 pairs of home and mode, where each change has a
+price. Each note's row says which section it belongs to, its key, the states it resembles
+and the bass under it, in bytes that were empty before.
+
+Eleven states' pieces, by chip and by bow, all with home on D, home and mode right:
+
+| | while it sounds | all heard |
+|---|---|---|
+| seed 7 | 10 of 22 | 15 of 22 |
+| seed 21 | 10 of 22 | 16 of 22 |
+
+By chance it would be less than one. It finds 28 sections where there are 22, and 73 % of
+the time the right one. On made-up chords a change of key is found within three seconds.
+The bass is not the chord: a chord that does not stand on its root is not recognised.
+Tried on pieces from here and on made-up chords, not checked against a real score.
+
 ## From memory
 
 `recall.rs` plays from the rows alone. The same passages, the same four seeds, distance

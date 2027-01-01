@@ -61,12 +61,15 @@ const TONES: usize = 72;
 /// By how much the bow weighs more at the frog, and less at the tip.
 const FROG: f64 = 0.10;
 
+/// The least and the most a hand tries, as a share of the usual force.
+const LIGHT: f64 = 0.55;
+const HEAVY: f64 = 1.3;
 /// How far above the edge a hand stays.
 const CLEAR: f64 = 1.18;
 
 /// What a hand knows about tones it has played, by bow direction.
 #[derive(Clone, Debug)]
-struct Muscle {
+pub struct Muscle {
     found: [[f64; 2]; TONES],
     /// The force at which a tone broke loose.
     edge: [[f64; 2]; TONES],
@@ -79,6 +82,46 @@ struct Muscle {
 impl Default for Muscle {
     fn default() -> Self {
         Muscle { found: [[1.0; 2]; TONES], edge: [[0.0; 2]; TONES], now: 1.0, tone: 0, since: 0, felt: 0 }
+    }
+}
+
+impl Muscle {
+    /// Bytes for a tone in [`Muscle::to_bytes`].
+    pub const EACH: usize = 4;
+    /// All of them.
+    pub const BYTES: usize = Self::EACH * TONES;
+
+    /// Place of a tone, a MIDI number.
+    pub fn place(midi: f64) -> usize {
+        (midi - 33.0).round().clamp(0.0, TONES as f64 - 1.0) as usize
+    }
+
+    /// What it knows, to be kept: for every tone up and down bow, and for each the force
+    /// it found and where the tone broke loose, in 180ths of the usual force. Two zeros
+    /// say that it does not know.
+    pub fn to_bytes(&self) -> [u8; Self::BYTES] {
+        let mut out = [0; Self::BYTES];
+        for (b, (found, edge)) in out.as_chunks_mut::<4>().0.iter_mut().zip(self.found.iter().zip(&self.edge)) {
+            for way in 0..2 {
+                if found[way] != 1.0 || edge[way] > 0.0 {
+                    b[2 * way] = (180.0 * found[way]).round() as u8;
+                    b[2 * way + 1] = (180.0 * edge[way]).round() as u8;
+                }
+            }
+        }
+        out
+    }
+
+    /// Learn what was kept. What the bytes do not know stays as it is.
+    pub fn learn(&mut self, kept: &[u8; Self::BYTES]) {
+        for (tone, b) in kept.as_chunks::<4>().0.iter().enumerate() {
+            for way in 0..2 {
+                if b[2 * way] > 0 {
+                    self.found[tone][way] = (f64::from(b[2 * way]) / 180.0).clamp(LIGHT, HEAVY);
+                    self.edge[tone][way] = (f64::from(b[2 * way + 1]) / 180.0).min(HEAVY);
+                }
+            }
+        }
     }
 }
 
@@ -249,6 +292,16 @@ impl Bowing {
         self.plans.push(Plan { at: self.ms + after, limb, value, rise });
     }
 
+    /// What the hand has learnt so far.
+    pub fn knows(&self) -> &Muscle {
+        &self.knows
+    }
+
+    /// Begin with what was learnt before.
+    pub fn recall(&mut self, kept: &[u8; Muscle::BYTES]) {
+        self.knows.learn(kept);
+    }
+
     /// How much of the usual force this note needs here, learnt while it sounds.
     ///
     /// A string locks into one standing wave just above the lightest bow that still holds
@@ -257,7 +310,7 @@ impl Bowing {
     /// way at once. What it found it remembers, for this tone and this direction: a bow is
     /// heavier at the frog, where a down stroke begins, than at the tip.
     fn ease(&mut self, hz: f64, slips: u64) -> f64 {
-        let tone = ((12.0 * (hz / 55.0).log2()).round().clamp(0.0, TONES as f64 - 1.0)) as usize;
+        let tone = Muscle::place(69.0 + 12.0 * (hz / 440.0).log2());
         let way = usize::from(self.dir > 0.0);
         let m = &mut self.knows;
         let held = self.gate && self.ms > self.stroke + 120;
@@ -271,11 +324,11 @@ impl Bowing {
             if once > 1.07 {
                 // over the edge: from now on it stays clear of this place
                 *edge = edge.max(*known);
-                *known = (*known * 1.10).max(CLEAR * *edge).min(1.3);
+                *known = (*known * 1.10).max(CLEAR * *edge).min(HEAVY);
             } else if once < 0.93 {
                 *known *= 0.94;
             } else {
-                *known = (*known * 0.985).max(CLEAR * *edge).max(0.55).min(*known);
+                *known = (*known * 0.985).max(CLEAR * *edge).max(LIGHT).min(*known);
             }
             (m.since, m.felt) = (self.ms, slips);
         }

@@ -17,11 +17,14 @@
 //! the default class, and the right half is the V3 marker plus the number of the facet.
 //! Minting one means changing [`CONCEPT`].
 
+use crate::bow::Muscle;
 use crate::ear::{Cochlea, PLACES, rates};
+use crate::harmony::Section;
 use crate::helix;
 use crate::lift::{HOP, LEAD, Sung};
 use crate::observe::Complex;
 use crate::passage::{Knot, Passage, Take};
+use crate::reader::MODES;
 use crate::sid::{Clock, Registers};
 use crate::stereo::{WAVES, place};
 use crate::{FRAME, RATE};
@@ -139,8 +142,59 @@ pub(crate) fn moved(row: &NodeRow, [from, end]: [usize; 2]) -> NodeRow {
     let old = facet(&row, PLACE).zip(span(&row));
     let top = old
         .map_or(0, |(f, [a, b])| (usize::from(f.tiers[2].as_u16()).saturating_sub(a)) * (end - from) / (b - a).max(1));
-    put(&mut row, PLACE, rails([from, end, from + top, 0, 0, 0].map(|t| t.min(65535) as u16)));
+    let state = facet(&row, PLACE).map_or([0; 12], |f| f.payload());
+    let mut b = rails([from, end, from + top, 0, 0, 0].map(|t| t.min(65535) as u16));
+    b[6..].copy_from_slice(&state[6..]);
+    put(&mut row, PLACE, b);
     row
+}
+
+/// Add where a note stands in the harmony: its key behind its pitch, the states its
+/// section resembles and the bass behind its place in time, and an edge to the first note
+/// of the section. Zeros are "not known".
+pub(crate) fn stands(row: &mut NodeRow, s: &Section, bass: Option<u8>, first: usize) {
+    let (Some(place), Some(pitch)) = (facet(row, PLACE), facet(row, PITCH)) else { return };
+    let (mut place, mut pitch, mut edges) = (place.payload(), pitch.payload(), row.edges.facet().payload());
+    pitch[10] = (1 + MODES.len() * s.home + s.mode) as u8;
+    pitch[11] = share(s.sure);
+    place[6..9].copy_from_slice(&s.near);
+    place[9] = bass.map_or(0, |b| 1 + b);
+    edges[10..].copy_from_slice(&(first.min(65535) as u16).to_le_bytes());
+    put(row, PITCH, pitch);
+    put(row, PLACE, place);
+    put(row, 1, edges);
+}
+
+/// Where a note stands, if it was heard in a recording long enough to tell.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Standing {
+    /// Home, semitones above C.
+    pub home: usize,
+    /// Place in [`MODES`].
+    pub mode: usize,
+    /// How sure that is, 0..1.
+    pub sure: f64,
+    /// Named states the section resembles.
+    pub near: [u8; 3],
+    /// The bass under the note, semitones above home.
+    pub bass: Option<usize>,
+    /// Row of the first note of the section.
+    pub first: usize,
+}
+
+/// Read it out of a row.
+pub fn standing(row: &NodeRow) -> Option<Standing> {
+    let (place, pitch) = (facet(row, PLACE)?.payload(), facet(row, PITCH)?.payload());
+    let key = usize::from(pitch[10]).checked_sub(1)?;
+    let home = key / MODES.len();
+    Some(Standing {
+        home,
+        mode: key % MODES.len(),
+        sure: f64::from(pitch[11]) / 255.0,
+        near: [place[6], place[7], place[8]],
+        bass: (place[9] > 0).then(|| (usize::from(place[9]) - 1 + 12 - home) % 12),
+        first: usize::from(row.edges.facet().tiers[5].as_u16()),
+    })
 }
 
 /// A note as it is kept, in the units of the line.
@@ -209,7 +263,8 @@ pub fn facet(row: &NodeRow, facet: usize) -> Option<FacetCascade> {
 }
 
 /// The rows a row leads to: the note before, the one after, the same moment of the
-/// figure before and after, and where its stroke began. 0 is no edge.
+/// figure before and after, and where its stroke began. 0 is no edge. A sixth leads to the
+/// beginning of its section, see [`standing`].
 pub fn edges(row: &NodeRow) -> [usize; 5] {
     let t = row.edges.facet().tiers;
     core::array::from_fn(|i| usize::from(t[i].as_u16()))
@@ -526,6 +581,40 @@ pub(crate) fn learned(row: &mut NodeRow, k: &Knot, why: &[CausalEdge64; 3], pass
     put(row, PASSES, *passes);
 }
 
+/// Add what her bow arm knows of the tone of this note: four bytes behind the three
+/// corrections, as in [`Muscle::to_bytes`]. Zeros are "not known", as in rows that were
+/// written before there was such a memory.
+pub fn feels(row: &mut NodeRow, hand: &[u8; Muscle::BYTES]) {
+    let Some(at) = tone(row) else { return };
+    let here = &hand[Muscle::EACH * at..][..Muscle::EACH];
+    if here.iter().any(|b| *b > 0) {
+        let mut b = facet(row, MEMORY).map_or([0; 12], |f| f.payload());
+        if facet(row, MEMORY).is_none() {
+            b[..3].fill(128); // nothing to correct
+        }
+        b[3..3 + Muscle::EACH].copy_from_slice(here);
+        put(row, MEMORY, b);
+    }
+}
+
+/// What the rows of a piece know of the violin, for an arm.
+pub fn feel(rows: &[NodeRow]) -> [u8; Muscle::BYTES] {
+    let mut hand = [0; Muscle::BYTES];
+    for row in rows.iter().skip(1) {
+        if let (Some(at), Some(m)) = (tone(row), facet(row, MEMORY)) {
+            let kept = &m.payload()[3..3 + Muscle::EACH];
+            if kept.iter().any(|b| *b > 0) {
+                hand[Muscle::EACH * at..][..Muscle::EACH].copy_from_slice(kept);
+            }
+        }
+    }
+    hand
+}
+
+fn tone(row: &NodeRow) -> Option<usize> {
+    facet(row, PITCH).map(|f| Muscle::place(f64::from(f.tiers[0].as_u16()) / 256.0))
+}
+
 const _: () = assert!(PASSES + 1 == FACETS && FRAME * 100 == MOMENT);
 
 #[cfg(test)]
@@ -586,6 +675,25 @@ mod tests {
         assert_eq!((edges(&rows[3])[3], edges(&rows[12])[2]), (12, 3));
         let recording = SemanticPrefix::of(key(3), 4);
         assert_eq!((0..rows.len()).filter(|i| recording.matches(key(*i))).count(), 15);
+    }
+
+    #[test]
+    fn what_the_arm_has_felt_survives_in_the_rows() {
+        let mut coach = Coach::new(Passage::new(line(&[69.0, 76.0, 72.0])));
+        coach.pass();
+        let rows = coach.graph();
+        let hand = feel(&rows);
+        // both ways on the tones that were played, and no others
+        let known: Vec<usize> = (0..hand.len()).filter(|i| hand[*i] > 0).map(|i| i / Muscle::EACH).collect();
+        assert!(!known.is_empty() && known.iter().all(|t| [36, 43, 39].contains(t)), "{known:?}");
+        let mut arm = Muscle::default();
+        arm.learn(&hand);
+        assert_eq!(arm.to_bytes(), hand);
+        // and her corrections are still beside it
+        assert!((0..3).any(|i| facet(&rows[1], MEMORY).unwrap().payload()[i] != 128));
+        // rows that know nothing of it are still good
+        let old = piece();
+        assert!(check(&old).is_ok() && feel(&old) == [0; Muscle::BYTES]);
     }
 
     #[test]

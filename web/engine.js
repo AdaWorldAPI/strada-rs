@@ -8,10 +8,15 @@ function engine(binary) {
   return {
     start: (piece, seed, from) => w.start(piece, seed, from),
     now: () => w.now(),
-    // one command: a start, an action with its address, a tape, or bytes for the chip
+    // one command: a start, an action with its address, a tape, a bow arm's memory, or bytes for the chip
     obey(c) {
       if (c.start) return w.start(...c.start);
       if (c.act) return w.act(...c.act);
+      // what the bow arm of the first player learnt before
+      if (c.hand) {
+        new Uint8Array(w.memory.buffer, w.hand_at(), c.hand.length).set(c.hand);
+        return w.hand_give();
+      }
       if (c.tape) {
         new Int16Array(w.memory.buffer, w.tape_room(c.tape.length / 2), c.tape.length).set(c.tape);
         return w.tape_load();
@@ -124,8 +129,9 @@ function lifterMain() {
 
 // Practise a passage, pass after pass, and report every one.
 function coachMain() {
-  onmessage = ({ data: { binary, lanes, passes } }) => {
+  onmessage = ({ data: { binary, lanes, passes, hand } }) => {
     const w = new WebAssembly.Instance(new WebAssembly.Module(binary)).exports;
+    new Uint8Array(w.memory.buffer, w.hand_at(), hand.length).set(hand);
     const at = w.passage(lanes.length / 4); // may move the memory, so ask before looking at it
     new Float32Array(w.memory.buffer, at, lanes.length).set(lanes);
     const tell = (pass, distance) =>
@@ -134,6 +140,7 @@ function coachMain() {
         distance,
         writes: new Float64Array(w.memory.buffer, w.registers_at(), w.registers()).slice(),
         rows: new Uint8Array(w.memory.buffer, w.rows_at(), 512 * w.rows()).slice(),
+        hand: new Uint8Array(w.memory.buffer, w.hand_at(), w.hand_len()).slice(),
       });
     tell(0, w.meet());
     for (let i = 1; i <= passes; i++) tell(i, w.practise());

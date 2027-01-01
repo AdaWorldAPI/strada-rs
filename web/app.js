@@ -145,6 +145,34 @@ function deskLook() {
   l[21] = (left + right) * 0.5;
   return l;
 }
+// the way through the keys: a section each, and about the one that sounds
+const timeOf = (look) => `${Math.floor(look / 6000)}:${String(Math.floor((look / 100) % 60)).padStart(2, "0")}`;
+const STEPS_OF = "1 ♭2 2 ♭3 3 4 ♯4 5 ♭6 6 ♭7 7".split(" ");
+const keyOf = (s) => `${KEYS[s.home]} ${s.sure > 0.05 ? MODES[s.mode] : "(mode unclear)"}`;
+function harmony() {
+  const all = desk.harmony || [];
+  show("harmony", !!desk.lanes && all.length > 0);
+  if (!all.length) return ($("sections").dataset.key = "");
+  const key = all.map((s) => s.from + keyOf(s)).join();
+  if ($("sections").dataset.key !== key) {
+    $("sections").dataset.key = key;
+    $("sections").replaceChildren(
+      ...all.slice(0, 8).map((s) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.textContent = `${timeOf(s.from)} ${keyOf(s)}`;
+        b.onclick = () => desk.cue(s.from / 100);
+        return b;
+      }),
+    );
+  }
+  const now = Math.max(0, all.findLastIndex((s) => s.from <= desk.place() * 100)),
+    s = all[now];
+  [...$("sections").children].forEach((b, i) => b.setAttribute("aria-current", i === now));
+  const bass = s.bass.slice(0, 12).map((b) => STEPS_OF[b]).join(" ");
+  $("stands").textContent = `${bass ? `Bass ${bass}${s.bass.length > 12 ? " …" : ""}. ` : "No bass beside the melody. "}Resembles ${s.near.map((n) => attention.names[n - 1]).join(" · ")}`;
+}
+
 // the practice, as far as it has come
 function lesson() {
   const { passes = [], loop, coach, figures } = desk;
@@ -152,6 +180,7 @@ function lesson() {
   show("teach", !!desk.tab);
   $("teach").textContent = desk.lesson ? "That is enough" : "Learn from this";
   show("memory", !!desk.lanes);
+  harmony();
   show("recall", !desk.kept);
   show("feelings", !!desk.kept);
   show("fader", !desk.kept);
@@ -166,7 +195,7 @@ function lesson() {
   const key = (figures || []).join();
   if ($("figures").dataset.key === key) return;
   $("figures").dataset.key = key;
-  $("figures").innerHTML = (figures || []).map(([a, b]) => `<button type="button" data-from="${a}" data-to="${b}">${Math.floor(a / 6000)}:${String(Math.floor((a / 100) % 60)).padStart(2, "0")}</button>`).join("");
+  $("figures").innerHTML = (figures || []).map(([a, b]) => `<button type="button" data-from="${a}" data-to="${b}">${timeOf(a)}</button>`).join("");
   show("figuresBox", !!figures?.length);
 }
 // on a small screen one part of the desk at a time, and a menu for everything else

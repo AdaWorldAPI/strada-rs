@@ -194,6 +194,40 @@ const tests = {
     assert(await page.evaluate(() => !desk.node && Math.abs(sound.pan.pan.value) < 0.1 && $("desk").hidden));
   },
 
+  async "she keeps the way through the keys, and what her arm has felt"(page) {
+    await page.evaluate(async () => {
+      // a melody over chords nobody wrote: D Dorian for 16 seconds, then G Ionian
+      const parts = [[146.83, [[0, 15, 24], [5, 21, 24], [0, 19, 21], [10, 14, 17], [0, 15, 19]]], [196, [[0, 16, 19], [5, 17, 21], [7, 14, 23], [0, 16, 24]]]];
+      const n = 48000 * 32, ctx = new OfflineAudioContext(1, n, 48000), b = ctx.createBuffer(1, n, 48000), x = b.getChannelData(0);
+      for (let i = 0; i < n; i++) {
+        const t = i / 48000, second = t | 0, [home, chords] = parts[second < 16 ? 0 : 1];
+        chords[second % chords.length].forEach((s, v) => {
+          for (let h = 1; h < 5; h++) x[i] += ((v === 2 ? 0.16 : 0.05) * Math.sin(2 * Math.PI * home * 2 ** (s / 12) * h * t)) / h;
+        });
+        x[i] *= Math.min(1, (t % 1) / 0.03, (1 - (t % 1)) / 0.03);
+      }
+      await onDesk((d) => d.put(b, "Nobody's chords"));
+    });
+    await page.waitForFunction(() => desk.lanes, null, { timeout: 90000 });
+    const way = () => page.evaluate(() => desk.harmony.map((s) => [Math.round(s.from / 100), KEYS[s.home], MODES[s.mode], s.bass.slice(0, 4).map((b) => STEPS_OF[b]).join(" ")]));
+    const first = await way();
+    assert.deepEqual(first.map((s) => s.slice(1, 3)), [["D", "Dorian"], ["G", "Ionian"]], JSON.stringify(first));
+    assert(Math.abs(first[1][0] - 16) <= 3 && first[0][3] === "1 4 1 \u266d7", JSON.stringify(first));
+    // what practice has proved to the arm stays when the piece begins again, and goes into the file
+    await page.evaluate(() => desk.practise(0, 400));
+    await page.waitForFunction(() => desk.hand.some((h) => h), null, { timeout: 60000 });
+    assert(await page.evaluate(() => (desk.rest(), desk.cue(1), desk.hand.some((h) => h))));
+    const [file] = await Promise.all([page.waitForEvent("download"), page.evaluate(() => desk.save())]);
+    const rows = require("fs").readFileSync(await file.path());
+    await page.reload();
+    await page.evaluate(() => (quality = 0.25));
+    await page.setInputFiles("#file", { name: "chords.noderows", mimeType: "application/octet-stream", buffer: rows });
+    await page.waitForFunction(() => desk?.kept && desk.harmony?.length, null, { timeout: 30000 });
+    assert.deepEqual(await way(), first);
+    assert(await page.evaluate(() => desk.hand.some((h) => h)), "the arm has forgotten");
+    await page.waitForFunction(() => /^0:\d\d D Dorian/.test($("sections").textContent) && /Bass 1 4/.test($("stands").textContent), null, { timeout: 10000 });
+  },
+
   async "the part she plays can be faded alone"(page) {
     await page.evaluate(fiddler);
     await page.waitForFunction(() => desk.part, null, { timeout: 90000 });
@@ -357,7 +391,7 @@ const tests = {
     await page.waitForFunction(() => document.body.classList.contains("idle"), null, { timeout: 20000 });
     await page.evaluate(fiddler);
     await page.waitForFunction(() => desk.lanes && !desk.student, null, { timeout: 60000 });
-    for (const name of ["Practise", "Memory", "Facets", "Mix"]) {
+    for (const name of ["Practise", "Memory", "Keys", "Facets", "Mix"]) {
       await page.click(`#tabs >> text="${name}"`);
       await wait(400);
       const r = await page.evaluate(() => ({ bar: $("bar").scrollHeight, seen: $("bar").clientHeight, wide: document.documentElement.scrollWidth, parts: [...document.querySelectorAll("[data-in]")].filter((e) => e.offsetHeight).map((e) => e.dataset.in) }));

@@ -18,6 +18,7 @@ pub mod ear;
 pub mod finale;
 pub mod gesture;
 pub mod graph;
+pub mod harmony;
 pub mod helix;
 pub mod improvise;
 pub mod lift;

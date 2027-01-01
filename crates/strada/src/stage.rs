@@ -512,6 +512,11 @@ impl Stage {
         }
     }
 
+    /// The hand of player `v`.
+    pub fn hand(&mut self, v: usize) -> &mut Bowing {
+        &mut self.players[v].hand
+    }
+
     /// What player `v` alone sent out in the last millisecond.
     pub fn solo(&self, v: usize) -> &[f64; FRAME] {
         &self.led[v]

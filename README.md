@@ -56,6 +56,7 @@ register writes ─┬─► Chip ───────────────�
 | `ear.rs` | the players' cochlea, and what the finger does about it |
 | `stereo.rs` | any music as twelve waves from two openings |
 | `lift.rs` | the leading voice of a recording as pitch, strokes and registers |
+| `harmony.rs` | the way through the keys, when all of it has been heard |
 | `part.rs` | the voice she follows, taken out of the recording |
 | `passage.rs` | the notes of a passage, and practising it |
 | `graph.rs`, `helix.rs` | every note as a 512 byte node of lance-graph |
