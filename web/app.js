@@ -156,6 +156,7 @@ function lesson() {
   show("feelings", !!desk.kept);
   show("fader", !desk.kept);
   show("splitter", !desk.kept);
+  show("onlyBox", !!desk.part && !desk.kept);
   $("practise").textContent = loop ? "Stop the loop" : "Practise these eight seconds";
   const best = Math.min(...passes);
   $("passes").innerHTML = passes.map((d) => `<i style="height:${Math.round(clamp(d / 0.7, 0.05, 1) * 100)}%"${d === best ? ' class="best"' : ""}></i>`).join("");
@@ -608,6 +609,11 @@ $("tab").hidden = !navigator.mediaDevices?.getDisplayMedia;
 $("fade").oninput = () => {
   desk.fade = number("fade") / 100;
   desk.mix();
+};
+$("only").onchange = () => {
+  desk.only = $("only").checked;
+  if (desk.only) desk.split = $("split").checked = false;
+  desk.cue(desk.place());
 };
 $("split").onchange = () => {
   desk.split = $("split").checked;

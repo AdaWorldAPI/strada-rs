@@ -104,10 +104,12 @@ class Desk {
   // ---- the left deck
   async load(file) {
     if (/\.noderows$/i.test(file.name)) return this.open(file);
-    const tape = await this.sound.ctx.decodeAudioData(await file.arrayBuffer());
+    this.put(await this.sound.ctx.decodeAudioData(await file.arrayBuffer()), file.name.replace(/\.[^.]+$/, ""));
+  }
+  put(tape, name) {
     this.eject();
     this.tape = tape;
-    this.name = file.name.replace(/\.[^.]+$/, "");
+    this.name = name;
     const left = tape.getChannelData(0),
       right = tape.getChannelData(Math.min(1, tape.numberOfChannels - 1));
     this.channels = [left, right];
@@ -123,6 +125,7 @@ class Desk {
   }
   eject() {
     this.node?.stop();
+    this.partNode?.stop();
     this.student?.terminate();
     this.rest();
     this.learned = this.better = this.figures = this.rows = this.kept = null;
@@ -130,7 +133,7 @@ class Desk {
     this.tab?.getTracks().forEach((t) => t.stop());
     this.tabNodes?.forEach((n) => n.disconnect());
     this.sound.stop();
-    this.node = this.student = this.tab = this.tabNodes = this.tape = this.lanes = this.writes = this.lesson = this.word = null;
+    this.node = this.student = this.tab = this.tabNodes = this.tape = this.lanes = this.writes = this.lesson = this.word = this.part = this.partNode = null;
     this.done = 0;
   }
   // somebody else's tab, heard as it plays; nothing is kept unless she is asked to learn
@@ -184,43 +187,47 @@ class Desk {
     });
   }
   // Learn from the tab. The first call begins to hold its sound in memory, the second
-  // ends the share and has the notes found. Then the sound is gone: what stays are the
-  // rows, and she plays from those.
+  // ends the share and puts it on the left deck like a file. It is in this page's memory
+  // and nowhere else, until something else is put there or she plays from memory.
   learnTab() {
     if (!this.lesson) return void (this.lesson = []);
     const heard = this.lesson;
     if (heard.length < 300) throw Error("That was too short to learn from. Let it play for a few seconds more.");
-    const sides = [0, 1].map((e) => {
-      const x = new Float32Array(480 * heard.length);
-      heard.forEach((h, i) => x.set(h[e], 480 * i));
-      return x;
-    });
-    this.eject();
-    this.name = "What she heard in a tab";
-    this.channels = sides;
-    this.study((rows) => {
-      this.channels = [[], []];
-      if (rows.length < 1024) return void (this.done = -1);
-      this.remember(rows, this.name);
-    });
+    const tape = this.sound.ctx.createBuffer(2, 480 * heard.length, 48000);
+    heard.forEach((h, i) => [0, 1].forEach((e) => tape.copyToChannel(h[e], e, 480 * i)));
+    this.put(tape, "What she heard in a tab");
     this.onready?.();
   }
   // ---- what the recording plays
-  // `then` takes the finished rows, where nobody wants to hear the recording itself
-  study(then) {
+  study() {
     const [l, r] = this.channels;
     // ten minutes are as much as fits comfortably into a browser's memory
     const n = Math.min(l.length, 48000 * 600);
     const pcm = new Float32Array(n);
     for (let i = 0; i < n; i++) pcm[i] = 0.5 * (l[i] + r[i]);
     const student = (this.student = new Worker(URL.createObjectURL(new Blob([lifterMain.toString(), "\nlifterMain()"], { type: "text/javascript" }))));
+    // Last of all the voice she follows is taken out of the recording, for a fader that
+    // moves only that. Four minutes at most: it takes as much memory as the recording.
+    const sides = [],
+      length = Math.min(l.length, 48000 * 240);
+    const divide = (voice) => {
+      if (voice) sides.push(voice);
+      if (sides.length < 2 && (navigator.deviceMemory || 8) >= 4) {
+        const side = [l, r][sides.length].slice(0, length);
+        return student.postMessage({ side }, [side.buffer]);
+      }
+      student.terminate();
+      this.student = null;
+      if (sides.length < 2) return;
+      this.part = this.sound.ctx.createBuffer(2, length, 48000);
+      sides.forEach((s, e) => this.part.copyToChannel(s, e));
+      if (this.only) this.cue(this.place());
+    };
     // hand over the sound around the next notes, until every row is complete
     const attend = (at) => {
       const n = Math.min(MOMENTS, this.rows.length / 512 - at);
       if (n <= 0) {
-        student.terminate();
-        this.student = null;
-        return then?.(this.rows.slice());
+        return divide();
       }
       const moments = new Float32Array(9600 * n);
       for (let i = 0; i < n; i++) {
@@ -234,6 +241,7 @@ class Desk {
     };
     student.onmessage = ({ data }) => {
       if (data.done !== undefined) return void (this.done = data.done);
+      if (data.voice) return divide(data.voice);
       if (data.at) {
         // practice may have written behind facet 14 already
         for (let i = 0; i < data.rows.length; i += 512) this.rows.set(data.rows.subarray(i, i + 15 * 16), 512 * data.at + i);
@@ -241,8 +249,6 @@ class Desk {
       }
       this.take(data);
       attend(1);
-      // nothing to look at or to play until she is done
-      if (then) return void (this.lanes = this.writes = null);
       this.enter();
       this.onready?.();
     };
@@ -362,6 +368,16 @@ class Desk {
     node.connect(this.left).connect(this.leftPan).connect(ctx.destination);
     const start = ctx.currentTime + 0.06;
     node.start(start, second);
+    // the same sound once more, but only her voice and upside down: it takes away
+    this.partNode?.stop();
+    this.partNode = null;
+    if (this.part && second < this.part.duration) {
+      const voice = (this.partNode = ctx.createBufferSource());
+      voice.buffer = this.part;
+      this.away ??= ctx.createGain();
+      voice.connect(this.away).connect(this.leftPan);
+      voice.start(start, second);
+    }
     this.at = start - second; // when the recording's first sample would have sounded
     this.hop = Math.ceil(second * 100);
     this.enter();
@@ -398,12 +414,16 @@ class Desk {
   }
   mix() {
     const t = this.sound.ctx.currentTime;
-    const [a, b] = this.kept ? [0, 1] : this.split ? [1, 1] : [Math.cos((this.fade * Math.PI) / 2), Math.sin((this.fade * Math.PI) / 2)];
+    const u = (this.fade * Math.PI) / 2,
+      only = this.only && this.part && !this.kept && !this.split;
+    const [a, b] = this.kept ? [0, 1] : this.split || only ? [only ? 0.8 : 1, only ? Math.sin(u) : 1] : [Math.cos(u), Math.sin(u)];
+    const gone = only ? a * (1 - Math.cos(u)) : 0;
     this.left?.gain.setTargetAtTime(a * (this.trim || 1), t, 0.02);
+    this.away?.gain.setTargetAtTime(-gone * (this.trim || 1), t, 0.02);
     this.sound.out.gain.setTargetAtTime(b * 1.5, t, 0.02);
     this.leftPan?.pan.setTargetAtTime(this.split ? -1 : 0, t, 0.02);
     this.sound.pan.pan.setTargetAtTime(this.split && !this.kept ? 1 : 0, t, 0.02);
-    this.share = [a * (this.trim || 1), b * 1.5];
+    this.share = [a * (this.trim || 1), b * 1.5, gone * (this.trim || 1)];
   }
   leave() {
     this.eject();
@@ -443,7 +463,8 @@ class Desk {
     if (!this.tape) return;
     this.round();
     const [l, r] = this.channels,
-      [a, b] = this.share,
+      [a, b, gone] = this.share,
+      away = gone ? [0, 1].map((e) => this.part.getChannelData(e)) : null,
       left = new Float32Array(480),
       right = new Float32Array(480);
     for (let n = 0; n < 80 && this.at + this.hop * 0.01 < this.sound.ctx.currentTime - 0.005; n++) {
@@ -460,8 +481,8 @@ class Desk {
           left[i] = 0.5 * a * (p + q);
           right[i] = 0.5 * (x + y);
         } else {
-          left[i] = a * p + x;
-          right[i] = a * q + y;
+          left[i] = a * p + x - (away ? gone * (away[0][o + i] || 0) : 0);
+          right[i] = a * q + y - (away ? gone * (away[1][o + i] || 0) : 0);
         }
       }
       this.hear(left, right);

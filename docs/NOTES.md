@@ -280,12 +280,29 @@ do not know the names.
 
 ## Learning from a tab
 
-What a shared tab plays can teach her, ten minutes at most. Its sound is held in memory
-while she listens, the notes are found, and the sound is dropped; only the rows stay, and
-she plays from those. Nothing is fetched from a link. Tried in Chromium with a second tab
+What a shared tab plays can teach her, ten minutes at most. Its sound is held in this
+page's memory and lies on the left deck like a file, so that she can play on top of it. It
+is not saved and not sent anywhere, and it is gone when something else is put there or she
+plays from memory. Nothing is fetched from a link. Tried in Chromium with a second tab
 that played a sawtooth: 99.8 % of the pitches within 60 cents. Attacks of 10 ms, which no
 bow makes, split every note in two; with a rise of 40 ms each tone is one note. Not tried
 with a concert, where the orchestra plays along. Phones cannot share a tab.
+
+## Fading only one part
+
+A crossfader between recording and Strada turns down the whole song. `part.rs` takes out
+only the voice she follows: each partial is turned to rest with the known pitch, kept if
+it moves slowly, and turned back. On a made-up mix of a vibrato voice over two held tones
+what is left of the voice lies more than 15 dB below it and the others change by less than
+1 dB. Played upside down beside the recording it cancels there, so the fader moves from the song as it is
+to the song without that part and with Strada in its place.
+
+What to expect of a real song: an instrument that plays the same tone or its octave loses
+it too, the noise of hammer or bow stays, and of a piano chord only the voice that was
+followed goes. On 40 s each of two old recordings of a violin with company the strongest
+partial fell by 13 and 14 dB in the median, and by nothing in more than a quarter of the
+moments, where another voice was followed. So a trace of it remains. Four minutes at most.
+`cargo run --release --example part`.
 
 ## The graph
 

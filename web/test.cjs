@@ -192,6 +192,28 @@ const tests = {
     assert(await page.evaluate(() => !desk.node && Math.abs(sound.pan.pan.value) < 0.1 && $("desk").hidden));
   },
 
+  async "the part she plays can be faded alone"(page) {
+    await page.evaluate(fiddler);
+    await page.waitForFunction(() => desk.part, null, { timeout: 90000 });
+    const r = await page.evaluate(() => {
+      // how much of a tone is left in the middle of the first note, A4, and of the fifth below it
+      const [x, v] = [desk.tape, desk.part].map((b) => b.getChannelData(0).subarray(9600, 21600));
+      const at = (f, y) => {
+        let [c, s] = [0, 0];
+        y.forEach((a, i) => ((c += a * Math.cos((2 * Math.PI * f * i) / 48000)), (s += a * Math.sin((2 * Math.PI * f * i) / 48000))));
+        return Math.hypot(c, s);
+      };
+      const rest = x.map((a, i) => a - v[i]);
+      $("only").checked = true;
+      $("only").onchange();
+      const mix = (f) => (($("fade").value = f), $("fade").oninput(), desk.share.map((s) => +(s / desk.trim).toFixed(2)));
+      return { lead: at(440, rest) / at(440, x), low: [110, 165].map((f) => at(f, rest) / at(f, x)), song: mix(0), strada: mix(100) };
+    });
+    assert(r.lead < 0.15 && r.low.every((l) => l > 0.85 && l < 1.15), JSON.stringify(r));
+    // one end: the song as it is. The other: the song without that part, and Strada
+    assert(r.song[2] === 0 && r.strada[0] === r.song[0] && r.strada[2] === r.strada[0], JSON.stringify(r));
+  },
+
   async "the recording goes, the page is started again, and she still knows it"(page) {
     await page.evaluate(fiddler);
     await page.waitForFunction(() => desk.lanes && !desk.student, null, { timeout: 60000 });
@@ -268,7 +290,7 @@ const tests = {
     }
   },
 
-  async "a tab can teach her, and its sound is gone afterwards"(page) {
+  async "a tab can teach her, and its sound is only in memory"(page) {
     await page.evaluate(async () => {
       // a share of a tab in which somebody plays four notes again and again
       navigator.mediaDevices.getDisplayMedia = async () => {
@@ -303,14 +325,17 @@ const tests = {
     await page.waitForFunction(() => desk.lesson.length > 700, null, { timeout: 60000 });
     assert((await page.textContent("#teach")) === "That is enough");
     await page.evaluate(() => $("teach").onclick());
-    await page.waitForFunction(() => desk.kept && desk.lanes, null, { timeout: 60000 });
+    // it lies on the left deck like a file, the share is over, and she plays along
+    await page.waitForFunction(() => desk.lanes && desk.played.some((p) => p[5] > 0.004), null, { timeout: 60000 });
     const r = await page.evaluate(() => {
       const near = (hz) => [440, 494, 523, 659].some((f) => Math.abs(1200 * Math.log2(hz / f)) < 60);
       const sung = [...Array(desk.n).keys()].map((k) => desk.lanes[4 * k]).filter(Boolean);
-      return { right: sung.filter(near).length / sung.length, notes: desk.knots.length / 6, due: desk.n / 60, held: desk.channels.flat().length, lesson: desk.lesson, tab: desk.tab, over: share.getTracks().every((t) => t.readyState === "ended") };
+      return { right: sung.filter(near).length / sung.length, notes: desk.knots.length / 6, due: desk.n / 60, tape: desk.tape.duration, tab: desk.tab, lesson: desk.lesson, over: share.getTracks().every((t) => t.readyState === "ended") };
     });
-    assert(r.right > 0.9 && Math.abs(r.notes / r.due - 1) < 0.35 && !r.held && !r.lesson && !r.tab && r.over, JSON.stringify(r));
-    await page.waitForFunction(() => desk.played.some((p) => p[5] > 0.004), null, { timeout: 30000 });
+    assert(r.right > 0.9 && Math.abs(r.notes / r.due - 1) < 0.35 && r.tape > 6 && !r.lesson && !r.tab && r.over, JSON.stringify(r));
+    // from memory she needs it no longer, and it is gone
+    await page.evaluate(() => $("recall").onclick());
+    assert(await page.evaluate(() => desk.kept && !desk.part && !desk.node.buffer && !desk.channels.flat().length));
   },
   async "it fits a phone"(page) {
     await page.setViewportSize({ width: 360, height: 740 });

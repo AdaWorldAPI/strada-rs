@@ -25,6 +25,7 @@ pub mod manner;
 pub mod motion;
 pub mod observe;
 pub mod orchestra;
+pub mod part;
 pub mod passage;
 pub mod performer;
 pub mod qualia;

@@ -262,6 +262,17 @@ pub extern "C" fn lift() -> f64 {
     })
 }
 
+/// Replace the sound written at [`desk`] by the voice that was followed in it. One
+/// channel at a time, after [`lift`] has finished.
+#[unsafe(no_mangle)]
+pub extern "C" fn voice() -> usize {
+    DESK.with_borrow_mut(|d| {
+        let Desk { pcm, track, .. } = d;
+        strada::part::voice(pcm, &track.sung);
+        pcm.as_ptr() as usize
+    })
+}
+
 /// How many rows of 512 bytes the graph has, see `strada::graph`.
 #[unsafe(no_mangle)]
 pub extern "C" fn rows() -> usize {

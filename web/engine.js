@@ -87,7 +87,15 @@ function workletMain() {
 function lifterMain() {
   let w;
   const of = (Kind, at, length) => new Kind(w.memory.buffer, at, length).slice();
-  onmessage = ({ data: { binary, pcm, at, moments } }) => {
+  onmessage = ({ data: { binary, pcm, at, moments, side } }) => {
+    // the voice she follows, out of one channel
+    if (side) {
+      const to = w.desk(side.length);
+      new Float32Array(w.memory.buffer, to, side.length).set(side);
+      const voice = of(Float32Array, w.voice(), side.length);
+      w.desk(0);
+      return postMessage({ voice }, [voice.buffer]);
+    }
     // the sound around some of the notes, for what only the sound can say
     if (moments) {
       const n = moments.length / 9600,
