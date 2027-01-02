@@ -867,6 +867,34 @@ Brandenburg 3, 2, 1, Tallis is the calmest. What is heard is called heard, and n
 
 Who is near and calm sings softly: more air, 5 dB an octave less above 600 Hz, slower, not so loud.
 
+**Who longs to be home, comes there later.** `longing(felt, longs, ..)`, 0 to 1: from 0.3 on the chord before home is one that
+pulls (V, its suspension or vii°), the two places before home last up to 45 % longer, the tone that is held over is let down
+later than the voice moves on, unless the two would rub, and from 0.6 on, with at least five chords, the song comes to V, goes to vi or ♭VI
+instead of home and has to set out again. It always arrives.
+
+**Hearing music.** `hearing.rs` takes a recording. Strongest partials of a look of 0.34 s, ten times a second, on twelve tones, with the
+tuning found from all of them; what twenty chords above twelve homes would sound like with their fifth and third overtones; the
+likeliest path through both (Viterbi), where another home is dear, and not to end at home is dear. Beginnings of tones by what is louder
+than 60 ms before in its twelve strongest places. Measured with `examples/ears.rs`: 28 songs with random feelings and known
+chords, different ones from those the weights were found with, one player each, every 0.4 s, right if all three tones are:
+
+| | dry | hall, 50 % |
+|---|---|---|
+| organ | 98 % | 96 % |
+| choir | 97 % | 92 % |
+| piano | 93 % | 93 % |
+| harp | 83 % | 84 % |
+| strings | 62 % | 50 % |
+| guitars | 41 % | 48 % |
+| flute | 26 % | 26 % |
+
+Strings and guitars do not have all lines, and the flute has only the melody: nobody can know its chords. Home was right in 68 and 64 %
+(chance: 8), less than the chords, as these songs wander far. Of her own voice with the others humming 91 and 93 % of the chords are heard
+again; of her voice alone nothing of use. So one line alone is told from chords (right for 55 of 56 recordings), and then only its
+home (right for half of the flute songs) and how awake it is are said, and the other axes stay "not known". A long hall makes fast music sound slower: at 3.7 tones
+a second arousal is heard as 1.3 in the dry and as 0.1 in the hall, and should be 3. The first yardstick was wrong: `reason::think` guesses from a page, and
+in Bach's prelude in C the ear was nearer to what the book says than the page reader.
+
 **A human as a tube: tried, not in use.** 44 slices of an airway measured by MRI (Story 2008, one man, five vowels)
 over two masses that air sets swinging (after Steinecke and Herzel 1995). For i, e and a the first resonance is
 within 110 Hz of his own voice and the second within 230 Hz; "u" is far off. Tension alone gives 86 to 215 Hz. No consonants,

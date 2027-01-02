@@ -1141,11 +1141,16 @@ pub fn sing_as(pcm: &[i16], rate: u32, seed: u64, felt: Resonance64, how: How) -
 
 /// One channel at [`RATE`], from any other rate.
 pub fn at_rate(pcm: &[i16], rate: u32) -> Vec<f64> {
+    at(pcm, rate, RATE)
+}
+
+/// One channel at the rate `to`.
+pub(crate) fn at(pcm: &[i16], rate: u32, to: u32) -> Vec<f64> {
     let x: Vec<f64> = pcm.iter().map(|v| f64::from(*v) / 32_768.0).collect();
-    if rate == RATE || rate == 0 {
+    if rate == to || rate == 0 {
         return x;
     }
-    let step = f64::from(rate) / f64::from(RATE);
+    let step = f64::from(rate) / f64::from(to);
     // a window of sines, as wide as the lower of both rates needs
     let wide = step.max(1.0);
     let half = (16.0 * wide) as i64;

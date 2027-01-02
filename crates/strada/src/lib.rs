@@ -24,6 +24,7 @@ pub mod gesture;
 pub mod graph;
 pub mod guitar;
 pub mod harmony;
+pub mod hearing;
 pub mod helix;
 pub mod impromptu;
 pub mod improvise;

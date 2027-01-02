@@ -59,7 +59,7 @@ h1 { margin: 0; font-size: clamp(54px, 11vw, 150px); line-height: .9; letter-spa
 .player select { min-height: 36px; padding: 4px 6px; font-size: 14px; }
 #saying .grow { flex: 1 1 260px; }
 #sayRead { flex: 1 1 100%; margin: 0; min-height: 1.45em; }
-#saying .check { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+#saying select { min-height: 44px; margin-top: 8px; }
 #saying label.button { display: inline-flex; align-items: center; min-height: 44px; padding: 0 18px; border: 1px solid var(--line); cursor: pointer; }
 #lead .grow { flex: 1 1 220px; display: grid; gap: 4px; }
 .ways { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -228,7 +228,11 @@ option { background: var(--night); }
           <span id="saySays" role="status"></span></div>
         <div class="grow"><strong>What she feels</strong><div id="feels"></div>
           <label class="fader"><span>Others hum</span> <input type="range" id="sayHum" min="0" max="100" value="50"></label>
-          <label class="check"><input type="checkbox" id="sayHeard"> She has heard the piece on the stand</label></div>
+          <label class="fader"><span>Longs to be home</span> <input type="range" id="sayLongs" min="0" max="100" value="0"></label></div>
+        <div class="grow"><strong>What she has heard before</strong><br>
+          <button type="button" id="sayPlay">Play or hum for her</button>
+          <label class="button">A recording<input type="file" id="sayPlayFile" accept="audio/*" hidden></label>
+          <select id="sayHeard" aria-label="What she has heard before"><option value="">nothing</option><option value="stand">the piece on the stand</option><option value="played">what I played</option></select></div>
         <p id="sayRead" role="status"></p>
       </div>
       <div class="row" id="lead" hidden>

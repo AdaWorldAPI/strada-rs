@@ -125,7 +125,7 @@ const tests = {
       const [glad, sad] = [await feel(7, 0, -5, 5, 5), await feel(-7, 0, -4, 5, 0)];
       // and the piece on the stand, if she has heard it
       band.concert(5);
-      $("sayHeard").checked = true;
+      $("sayHeard").value = "stand";
       const [with_it] = await feel(-7, 0, -4, 5, 0);
       return { long: a.length / 24000, same: a.join() === c.join(), other: more.every((m, i) => !i || m !== more[i - 1]), loud: Math.max(...a.map(Math.abs)), hums: a.length - alone.length, hushed: sound.out.gain.value, again: !$("sayAgain").hidden, glad, sad, with_it };
     });
@@ -136,6 +136,38 @@ const tests = {
     // without a microphone it says so
     await page.evaluate(() => (navigator.mediaDevices ? (navigator.mediaDevices.getUserMedia = () => Promise.reject(Error("no"))) : 0));
     await page.click("#say");
+    await page.waitForFunction(() => $("saySays").textContent.includes("no microphone"), null, { timeout: 20000 });
+  },
+
+  async "music that is played for her is heard, and is in her next song"(page) {
+    await page.evaluate(() => play("band"));
+    await page.waitForFunction(() => sound.looks.length > 30, null, { timeout: 20000 });
+    const r = await page.evaluate(async () => {
+      // a file as anybody would have it: chords of four partials, in E flat, 1.2 s each
+      const wav = (bars) => {
+        const long = 1.2 * 24000,
+          v = new DataView(new ArrayBuffer(44 + 2 * long * bars.length));
+        [0x52494646, v.byteLength - 8, 0x57415645, 0x666d7420, 16, 0x10001, 24000, 48000, 0x100002, 0x64617461, 2 * long * bars.length].forEach((x, i) => v.setUint32(4 * i, x, ![0, 2, 3, 9].includes(i)));
+        bars.flatMap((keys) => Array.from({ length: long }, (_, i) => keys.reduce((s, k) => s + [1, 2, 3, 4].reduce((s, h) => s + Math.sin((2 * Math.PI * 440 * 2 ** ((k - 66) / 12) * h * i) / 24000) / h, 0), 0) * 2500 * Math.min(1, i / 240, (long - i) / 1200))).forEach((x, i) => v.setInt16(44 + 2 * i, x, true));
+        return v.buffer;
+      };
+      const heard = async (...bars) => (await saying.hear(wav(bars), "play"), $("sayRead").textContent);
+      const glad = await heard([48, 60, 64, 67], [53, 60, 65, 69], [43, 59, 62, 67], [48, 60, 64, 67]);
+      const before = [$("sayHeard").value, saying.played[0]];
+      const sad = await heard([48, 60, 63, 67], [53, 60, 65, 68], [43, 59, 62, 67], [48, 60, 63, 67]);
+      const line = await heard([60], [62], [64], [60]);
+      const nothing = (await heard([]), $("saySays").textContent);
+      // and who has heard it sings after it
+      const pcm = Int16Array.from({ length: 48000 }, (_, i) => 8000 * Math.sin((2 * Math.PI * 170 * i) / 24000) * (i % 24000 < 20000));
+      saying.said = { rate: 24000, pcm };
+      await heard([48, 60, 64, 67], [43, 59, 62, 67], [48, 60, 64, 67]);
+      await saying.sing(3);
+      return { glad, sad, line, nothing, before, song: $("sayRead").textContent };
+    });
+    assert(r.glad.includes("E♭: I – IV – V – I.") && r.sad.includes("E♭: i – iv – V – i.") && r.before[0] === "played" && r.before[1] > 2, JSON.stringify(r));
+    assert(r.line.startsWith("One line alone") && r.nothing === "I heard nothing." && r.song.includes("She had heard"), JSON.stringify(r));
+    await page.evaluate(() => (navigator.mediaDevices ? (navigator.mediaDevices.getUserMedia = () => Promise.reject(Error("no"))) : 0));
+    await page.click("#sayPlay");
     await page.waitForFunction(() => $("saySays").textContent.includes("no microphone"), null, { timeout: 20000 });
   },
 
@@ -536,6 +568,8 @@ const tests = {
     assert(await page.evaluate(() => desk.kept && !desk.part && !desk.node.buffer && !desk.channels.flat().length));
   },
   async "it fits a phone"(page) {
+    const ids = await page.$$eval("[id]", (all) => all.map((e) => e.id));
+    assert.deepEqual(ids.filter((id, i) => ids.indexOf(id) !== i), [], "two things of one name");
     await page.setViewportSize({ width: 360, height: 740 });
     for (const go of ["circle", "game", "lab", "band", "state"]) {
       await page.evaluate((g) => document.querySelector(`[data-go=${g}]`).onclick(), go);

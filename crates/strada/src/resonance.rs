@@ -221,7 +221,7 @@ static FELT: LazyLock<[[f64; 4]; CHORDS.len()]> = LazyLock::new(|| {
 const HEARD: [usize; 4] = [VALENCE, TENSION, WARMTH, CLARITY];
 
 /// What it costs to go from one chord to the next. Who leads or is held over goes where it has to.
-fn step(a: Chord, b: Chord) -> f64 {
+pub(crate) fn step(a: Chord, b: Chord) -> f64 {
     if a == b {
         return 2.0;
     }
