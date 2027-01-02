@@ -179,7 +179,7 @@ impl Pair {
     }
 
     fn pick(&mut self, plane: Plane, long: f32, strength: f32) {
-        (self.plane, self.pluck, self.age) = (plane, [0.0, long, strength], 0.0);
+        (self.plane, self.pluck, self.age, self.rest) = (plane, [0.0, long, strength], 0.0, [0.0; 2]);
         self.lag = (plane.turn.rem_euclid(1.0) * RATE / self.hz) as f32;
     }
 
@@ -428,7 +428,7 @@ impl Harp {
 
     /// Whether nothing is to be heard of it.
     pub fn silent(&self) -> bool {
-        self.strings.iter().all(|g| g.loud < 1e-5 && g.next == 0.0)
+        self.strings.iter().all(|g| g.loud < 1e-5 && g.next == 0.0 && !g.string.busy())
     }
 
     /// Add a millisecond to `out`. `share` is how much of a note is wanted so long after it began.
@@ -578,9 +578,10 @@ impl Guitars {
         self.all[0].string.now()
     }
 
-    /// Every string goes on in one direction only, see [`Plane`].
+    /// Every string that sounds goes on in one direction only, see [`Plane`].
     pub fn decide(&mut self, rng: &mut Rng) {
-        self.all.iter_mut().for_each(|g| g.string.decide(rng.uniform()));
+        // one that is silent has nothing to settle, and its next note shall be whole
+        self.all.iter_mut().filter(|g| g.gate > 1e-4).for_each(|g| g.string.decide(rng.uniform()));
     }
 
     /// Whether nothing is to be heard of them.
@@ -1039,6 +1040,37 @@ mod tests {
         }
         // three to one is what the heights say, a little less after a tenth of a second
         assert!(kept[1] > 6 && kept[0] > 32, "{kept:?}");
+    }
+
+    #[test]
+    fn a_pluck_that_lags_is_waited_for() {
+        let mut h = Harp::new();
+        h.plane(Plane { height: -1.0, turn: 0.5 });
+        h.pluck(33.0, 1.0, 0);
+        // as the band does: who is silent is not played
+        let mut heard = 0.0f32;
+        for _ in 0..200 {
+            let mut b = [[0.0; FRAME]; 2];
+            if !h.silent() {
+                h.play([1.0; 2], |_| 1.0, &mut b);
+            }
+            heard = b[0].iter().fold(heard, |m, x| m.max(x.abs()));
+        }
+        assert!(heard > 0.01, "{heard}");
+    }
+
+    #[test]
+    fn a_guitar_that_was_silent_has_nothing_to_settle() {
+        let play = |decide: bool| {
+            let (mut g, mut rng) = (Guitars::new(), Rng::new(1));
+            if decide {
+                g.decide(&mut Rng::new(2));
+            }
+            let mut b = [[0.0; FRAME]; 2];
+            (0..100).for_each(|ms| g.play(&[voice(57.0, f64::from(ms))], [1.0; 2], &mut rng, &mut b));
+            b
+        };
+        assert_eq!(play(true), play(false));
     }
 
     #[test]
