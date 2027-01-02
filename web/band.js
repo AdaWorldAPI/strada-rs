@@ -70,18 +70,30 @@ class Band {
     this.refresh();
     $("concert").value = "";
   }
+  // a piece nobody wrote; the same number and mood are the same piece
+  impromptu(song = 1 + Math.floor(Math.random() * 1e6)) {
+    this.song = song;
+    this.act(DO.impromptu, song, number("glad") / 100, number("awake") / 100);
+    this.cursor = [0, 0];
+    this.follow = true;
+    this.reasons = null;
+    this.refresh();
+    $("concert").value = "-1";
+  }
   write(key) {
     const [line, step] = this.cursor;
     this.act(DO.step, line, step, key);
   }
   build() {
-    $("concert").innerHTML = this.names.map((n, i) => `<option value="${i + 1}">${n}</option>`).join("") + `<option value="0">An empty page</option><option value="" hidden>Your file</option>`;
+    $("concert").innerHTML = this.names.map((n, i) => `<option value="${i + 1}">${n}</option>`).join("") + `<option value="-1">The choir makes something up</option><option value="0">An empty page</option><option value="" hidden>Your file</option>`;
     $("players").innerHTML = PLAYERS.map(
       (n, i) => `<div class="player"><label class="fader"><span>${n}</span> <input type="range" min="0" max="100" data-level="${i}"></label>
         <select data-part="${i}" aria-label="What the ${n.toLowerCase()} give of each note"><option value="0">whole notes</option><option value="1">only the beginning</option><option value="2">only what follows</option></select></div>`,
     ).join("");
     $("stops").innerHTML = STOP_NAMES.map((n, i) => `<button type="button" data-stop="${i}" aria-pressed="false">${n}</button>`).join("");
-    $("concert").onchange = () => $("concert").value && this.concert(+$("concert").value);
+    $("concert").onchange = () => $("concert").value && (+$("concert").value < 0 ? this.impromptu() : this.concert(+$("concert").value));
+    $("newSong").onclick = () => this.impromptu();
+    for (const id of ["glad", "awake"]) $(id).onchange = () => $("concert").value === "-1" && this.impromptu(this.song);
     $("players").addEventListener("input", (e) => {
       const i = e.target.dataset.level ?? e.target.dataset.part;
       this.act(DO.player, +i, document.querySelector(`[data-level="${i}"]`).value / 100, +document.querySelector(`[data-part="${i}"]`).value);

@@ -19,9 +19,11 @@ fn main() {
             let (n, age) = (ms / 2500, (ms % 2500) as f64);
             let voices: [Voice; 8] = core::array::from_fn(|l| Voice {
                 key: chords[n.min(3)][l],
-                open: n < 4 && age < 2350.0,
+                open: n < 4 && age < 2420.0,
                 age,
                 share: [1.0; 2],
+                soon: (n < 3 && age > 2200.0).then_some(2500.0 - age),
+                word: [n + 1, n + 2],
             });
             let mut b = [[0.0; FRAME]; 2];
             match who {
@@ -36,7 +38,7 @@ fn main() {
                     harp.play([1.0; 2], |_| 1.0, &mut b);
                 }
                 "guitars" => guitars.play(&voices, [1.0; 2], &mut rng, &mut b),
-                _ => choir.sing(&voices, vowel(ms as f64 / 9000.0), [1.0; 2], &mut b),
+                _ => choir.sing(&voices, None, 0.7, [1.0; 2], &mut b),
             }
             for i in 0..FRAME {
                 for side in &b {

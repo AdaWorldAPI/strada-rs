@@ -7,14 +7,16 @@
 //!   so a chord through one amplifier is mud and the same chord through three is a choir of
 //!   guitars. The loudspeaker shakes the string again, and the player's ear keeps that at the level
 //!   where the tone stands for ever.
-//! - [`Choir`]: three singers a line. A voice is a buzz with exact pitch in front of a mouth,
-//!   and the mouth is three numbers: how far the jaw is open, how pursed and how wide the
-//!   lips are. They are the same three with which a face elsewhere moves its lips when it
-//!   speaks, so a face can lead the choir, and the choir can move a face.
+//! - [`Choir`]: three singers a line. A voice is a sum of partials with exact pitch, as loud as
+//!   [`crate::mouths`] has measured them for that sound. A mouth is three numbers: how far the jaw
+//!   is open, how pursed and how wide the lips are. They are the same three with which a face
+//!   elsewhere moves its lips when it speaks, so a face can lead the choir, and the choir can move a
+//!   face.
 
 use crate::motion::Rng;
+use crate::mouths::{self, SOUNDS};
 use crate::{FRAME, RATE};
-use core::f64::consts::{PI, TAU};
+use core::f64::consts::TAU;
 
 /// A millisecond, left and right.
 pub type Block = [[f32; FRAME]; 2];
@@ -30,6 +32,10 @@ pub struct Voice {
     pub age: f64,
     /// Share of its sound that is wanted, at the beginning and at the end of this millisecond.
     pub share: [f32; 2],
+    /// Milliseconds until the next note begins on this line, if that is soon.
+    pub soon: Option<f64>,
+    /// Number of the syllable, and of the one that comes with the next note.
+    pub word: [usize; 2],
 }
 
 fn hertz(key: f64) -> f64 {
@@ -520,17 +526,42 @@ pub struct Mouth {
     pub wide: f64,
 }
 
+/// How much of each of [`SOUNDS`] is in a mouth.
+pub type Shares = [f32; SOUNDS.len()];
+
+const fn only(sound: usize) -> Shares {
+    let mut s = [0.0; SOUNDS.len()];
+    s[sound] = 1.0;
+    s
+}
+
 impl Mouth {
-    /// Resonances of a grown man's mouth in this shape, in Hz. Near the averages of Peterson and
-    /// Barney (1952): a 730 and 1090, i 270 and 2290, u 300 and 870.
-    pub fn formants(self) -> [f64; 5] {
-        let (jaw, pursed, wide) = (self.jaw.clamp(0.0, 1.0), self.pursed.clamp(0.0, 1.0), self.wide.clamp(0.0, 1.0));
-        let round = pursed * (1.0 - wide);
-        let broad = wide * (1.0 - pursed);
-        let second = 1400.0 - 310.0 * jaw + 900.0 * broad * (1.0 - 0.45 * jaw) - 560.0 * round * (1.0 - 0.55 * jaw);
-        [275.0 + 455.0 * jaw, second, 2480.0 + 480.0 * broad - 200.0 * round, 3250.0, 3900.0]
+    /// The vowels this mouth is near to. Corners of the map are the clear ones.
+    pub fn shares(self) -> Shares {
+        // a, e, i, o, u, ö, ü, schwa
+        const PLACE: [[f64; 3]; 8] = [
+            [1.0, 0.0, 0.1],
+            [0.45, 0.0, 0.8],
+            [0.05, 0.0, 1.0],
+            [0.5, 0.75, 0.0],
+            [0.05, 1.0, 0.0],
+            [0.45, 0.8, 0.6],
+            [0.05, 1.0, 0.8],
+            [0.45, 0.25, 0.15],
+        ];
+        let mut s = [0.0; SOUNDS.len()];
+        for (s, p) in s.iter_mut().zip(PLACE) {
+            let far = (self.jaw - p[0]).powi(2) + (self.pursed - p[1]).powi(2) + (self.wide - p[2]).powi(2);
+            *s = (1.0 / (far + 0.01).powi(3)) as f32;
+        }
+        let all: f32 = s.iter().sum();
+        s.map(|x| x / all)
     }
 }
+
+/// Syllables without a meaning: with which sound they begin, if with any, and what is held.
+const WORDS: [(Option<usize>, usize); 8] =
+    [(None, 0), (Some(10), 0), (Some(9), 3), (Some(8), 2), (Some(10), 4), (Some(8), 1), (Some(10), 5), (Some(9), 0)];
 
 const LANES: usize = 8;
 
@@ -551,10 +582,13 @@ struct Singer {
     /// How many of them are needed.
     used: usize,
     cents: f64,
+    /// Which of the nine measured voices it has, and what it makes of every sound at the places of
+    /// [`mouths::AT`].
+    who: usize,
+    shares: Shares,
     /// How fast and how far the voice sways, and where it is in that.
     sway: [f64; 3],
     at: f32,
-    size: f64,
     late: f64,
     /// Key the voice is at, on its way to the next.
     key: f64,
@@ -572,6 +606,8 @@ pub struct Choir {
     singers: Vec<Singer>,
     /// The mouth all of them make, on its way to the one that is asked for.
     mouth: Mouth,
+    /// How loud the first singer is, whose lips others can follow.
+    first: f64,
     tick: u32,
     noise: u32,
 }
@@ -602,8 +638,9 @@ impl Choir {
                     sway: [4.9 + 1.1 * rng.uniform(), 16.0 + 14.0 * rng.uniform(), rng.uniform()],
                     at: (line as f32 / 7.0 * 1.5 - 0.75) * if line % 2 == 0 { -1.0 } else { 1.0 }
                         + 0.2 * (n as f32 - 1.0),
-                    size: 0.97 + 0.06 * rng.uniform(),
-                    late: 12.0 + 34.0 * rng.uniform(),
+                    who: 0,
+                    shares: only(7),
+                    late: 4.0 + 26.0 * rng.uniform(),
                     key: 0.0,
                     drift: 0.0,
                     gate: 0.0,
@@ -611,10 +648,10 @@ impl Choir {
                 }
             })
             .collect();
-        Choir { singers, mouth: Mouth { jaw: 0.3, pursed: 0.5, wide: 0.0 }, tick: 0, noise: 0x1234_5678 }
+        Choir { singers, mouth: Mouth::default(), first: 0.0, tick: 0, noise: 0x1234_5678 }
     }
 
-    /// The mouth they make now.
+    /// The lips of the first singer now.
     pub fn mouth(&self) -> Mouth {
         self.mouth
     }
@@ -624,45 +661,54 @@ impl Choir {
         self.singers.iter().all(|s| s.gate < 1e-4)
     }
 
-    /// Strength of a partial at `f` of a voice at `hz`, in this mouth.
-    fn colour(f: f64, hz: f64, mouth: &[f64; 5], size: f64) -> f64 {
-        if f > 7000.0 {
-            return 0.0;
-        }
-        const WIDE: [f64; 5] = [80.0, 100.0, 130.0, 180.0, 260.0];
-        // the vocal folds give less the higher it is, the lips give the high ones back in part
-        let source = (1.0 + (f / 900.0).powi(2)).powf(-0.55) * (hz / f).powf(0.35);
-        let mut y = 1.0;
-        for (k, (f0, w)) in mouth.iter().zip(WIDE).enumerate() {
-            // who sings above the first resonance opens the mouth until it is there again
-            let f0 = if k == 0 { (f0 * size).max(1.03 * hz) } else { f0 * size };
-            let r = f / f0;
-            y /= ((1.0 - r * r).powi(2) + (w * f / (f0 * f0)).powi(2)).sqrt();
-        }
-        // five resonances alone fall too fast: those above them are missing
-        source * y * (1.0 + 0.9 * (f / 3900.0).powi(4)).min(60.0)
+    /// Level in dB of a partial at `hz`. The table is of speech, and singing is brighter: more of
+    /// the high ones, and a hump near 2900 Hz that carries over an orchestra.
+    fn colour(hz: f64, who: usize, shares: &Shares) -> f64 {
+        let spoken: f32 = (shares.iter().enumerate())
+            .filter(|(_, s)| **s > 0.01)
+            .map(|(k, s)| s * (mouths::level(who, k, hz as f32) - [0.0, 7.0][usize::from((8..=9).contains(&k))]))
+            .sum();
+        let hump = if who < 4 { 7.0 } else { 11.0 };
+        f64::from(spoken) + 5.0 * (hz.max(500.0) / 500.0).log2() + hump * (-((hz - 2900.0) / 650.0).powi(2)).exp()
     }
 
-    /// Add a millisecond to `out`, with this mouth.
-    pub fn sing(&mut self, voices: &[Voice], mouth: Mouth, level: [f32; 2], out: &mut Block) {
-        // lips are never there at once
-        let m = &mut self.mouth;
-        for (now, to) in [(&mut m.jaw, mouth.jaw), (&mut m.pursed, mouth.pursed), (&mut m.wide, mouth.wide)] {
-            *now += (to.clamp(0.0, 1.0) - *now) / 55.0;
-        }
+    /// Add a millisecond to `out`. With a `mouth` all hold that vowel; without one they sing
+    /// syllables. `loud` is how loud it is meant, 0 to 1.
+    pub fn sing(&mut self, voices: &[Voice], mouth: Option<Mouth>, loud: f64, level: [f32; 2], out: &mut Block) {
         self.tick = self.tick.wrapping_add(1);
-        let shape = self.mouth;
+        let led = mouth.map(Mouth::shares);
         for (i, s) in self.singers.iter_mut().enumerate() {
             let Some(v) = voices.get(s.line) else { continue };
-            let sings = v.open && v.age >= s.late;
+            // a consonant comes before the beat, so that the vowel is on it
+            let ahead = v.soon.filter(|ms| *ms < 90.0 - s.late);
+            let sings = (v.open && v.age >= s.late) || ahead.is_some();
             if !sings && s.gate < 1e-4 {
-                if !v.open {
-                    continue;
-                }
+                continue;
+            }
+            if s.gate < 1e-3 || (v.age == 0.0 && (v.key - s.key).abs() > 9.0) {
+                let pair = [0, 0, 1][i % Self::EACH];
+                s.who = match v.key {
+                    k if k > 64.5 => pair,
+                    k if k > 57.5 => 2 + pair,
+                    k if k > 49.5 => 4 + pair,
+                    _ => 6 + i % Self::EACH,
+                };
+            }
+            if s.gate < 1e-3 {
                 s.key = v.key;
             }
-            s.gate += (f64::from(u8::from(sings)) - s.gate) / if sings { 45.0 } else { 70.0 };
-            if sings {
+            let (starts, holds) = WORDS[v.word[usize::from(ahead.is_some())] % WORDS.len()];
+            let goal = match (ahead.is_some(), starts) {
+                (true, Some(c)) => only(c),
+                _ if led.is_some() => led.unwrap_or_default(),
+                // very softly they only hum
+                _ if loud < 0.12 => only(8),
+                _ => only(holds),
+            };
+            s.shares.iter_mut().zip(goal).for_each(|(s, g)| *s += (g - *s) / 22.0);
+            let full = if ahead.is_some() { 0.55 } else { 1.0 };
+            s.gate += (full * f64::from(u8::from(sings)) - s.gate) / if sings { 40.0 } else { 65.0 };
+            if v.open && ahead.is_none() {
                 s.key += (v.key - s.key) / 22.0;
             }
             if (self.tick as usize + i).is_multiple_of(4) {
@@ -672,23 +718,21 @@ impl Choir {
                 let long = ((v.age - 200.0) / 500.0).clamp(0.0, 1.0);
                 let cents = s.cents + s.drift + long * s.sway[1] * (TAU * s.sway[2]).sin();
                 let hz = hertz(s.key) * 2f64.powf(cents / 1200.0);
-                // women's mouths are shorter than men's
-                let size = s.size * if s.key > 62.0 { 1.16 } else { 1.0 };
-                // a note begins with the lips together
-                let opens = 1.0 - 0.75 * (-(v.age - s.late).max(0.0) / 45.0).exp();
-                let formants = Mouth { jaw: shape.jaw * opens, ..shape }.formants();
                 s.used = ((7000.0 / hz / 8.0).ceil() as usize).clamp(1, Singer::EIGHTS);
                 let mut whole = 0.0;
                 let mut strength = [[0.0f64; LANES]; Singer::EIGHTS];
                 for (e, row) in strength.iter_mut().enumerate().take(s.used) {
                     for (k, a) in row.iter_mut().enumerate() {
                         let f = hz * (8 * e + k + 1) as f64;
-                        *a = Self::colour(f, hz, &formants, size);
+                        if f < 7600.0 {
+                            *a = 10f64.powf(Self::colour(f, s.who, &s.shares) / 20.0);
+                        }
                         whole += *a * *a;
                     }
                 }
-                // open mouths are louder, but not by as much as the resonances say
-                let level = s.gate * (0.55 + 0.45 * shape.jaw) / whole.powf(0.42).max(1e-9);
+                // lips that are closed let less out
+                let shut = f64::from(s.shares[8] + s.shares[9]);
+                let level = s.gate * (1.0 - 0.45 * shut) / whole.sqrt().max(1e-9);
                 for (e, p) in s.partials.iter_mut().enumerate() {
                     for k in 0..LANES {
                         let (sn, c) = (TAU * hz * (8 * e + k + 1) as f64 / RATE).sin_cos();
@@ -728,13 +772,15 @@ impl Choir {
                 out[1][k] += 0.13 * gain * sides[1] * y;
             }
         }
+        let first = &self.singers[0];
+        self.first = first.gate;
+        let lips = mouths::lips(&first.shares, first.gate as f32).map(f64::from);
+        self.mouth = match mouth {
+            // who leads sees what was asked for
+            Some(m) if first.gate > 0.1 => m,
+            _ => Mouth { jaw: lips[0], pursed: lips[1], wide: lips[2] },
+        };
     }
-}
-
-/// Where a mouth rests between "oo" and "ah": the louder it is meant, the further open.
-pub fn vowel(loud: f64) -> Mouth {
-    let open = loud.clamp(0.0, 1.0);
-    Mouth { jaw: 0.12 + 0.83 * open, pursed: 0.85 * (1.0 - open).powf(0.7), wide: 0.10 * (PI * open).sin() }
 }
 
 #[cfg(test)]
@@ -795,7 +841,7 @@ mod tests {
     }
 
     fn voice(key: f64, age: f64) -> Voice {
-        Voice { key, open: true, age, share: [1.0; 2] }
+        Voice { key, open: true, age, share: [1.0; 2], ..Voice::default() }
     }
 
     #[test]
@@ -824,7 +870,7 @@ mod tests {
             let mut x = Vec::new();
             for ms in 0..1_500 {
                 let mut b = [[0.0; FRAME]; 2];
-                c.sing(&[voice(45.0, f64::from(ms))], mouth, [1.0; 2], &mut b);
+                c.sing(&[voice(45.0, f64::from(ms))], Some(mouth), 1.0, [1.0; 2], &mut b);
                 x.extend(mono(&b));
             }
             x.split_off(36_000)
@@ -843,11 +889,10 @@ mod tests {
             sing(Mouth { jaw: 0.0, pursed: 0.0, wide: 1.0 }),
             sing(Mouth { jaw: 0.0, pursed: 1.0, wide: 0.0 }),
         );
-        // "a" has its strength near 700 and 1100, "i" near 300 and 2300, "u" below 900
-        assert!(power(&a, 600.0, 1_250.0) > 3.0 * power(&a, 200.0, 450.0));
-        assert!(power(&i, 1_900.0, 3_200.0) > 20.0 * power(&u, 1_900.0, 3_200.0));
-        assert!(power(&i, 200.0, 450.0) > 3.0 * power(&i, 600.0, 1_250.0));
-        let [f1, f2, ..] = Mouth { jaw: 0.0, pursed: 1.0, wide: 0.0 }.formants();
-        assert!((f1 - 300.0).abs() < 40.0 && (f2 - 870.0).abs() < 60.0);
+        // against the strength of all: an "a" is strong around 900, an "i" has a gap there and is
+        // strong again above 2000, where a "u" is not
+        let part = |x: &[f64], from: f64, to: f64| power(x, from, to) / power(x, 80.0, 6_000.0);
+        assert!(part(&a, 600.0, 1_250.0) > 4.0 * part(&i, 600.0, 1_250.0));
+        assert!(part(&i, 2_000.0, 3_400.0) > 4.0 * part(&u, 2_000.0, 3_400.0));
     }
 }

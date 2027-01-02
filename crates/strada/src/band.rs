@@ -12,7 +12,8 @@
 //! can be joined into one that does not exist, as Yamaha's workstations did around 1990.
 
 use crate::bow::{Size, flowing_force};
-use crate::company::{Choir, Guitars, Harp, Mouth, Voice, vowel};
+use crate::company::{Choir, Guitars, Harp, Mouth, Voice};
+use crate::impromptu::Mood;
 use crate::insight::{self, Ear, Touch};
 use crate::motion::Rng;
 use crate::score::{CONCERTS, Score, Turn};
@@ -372,6 +373,10 @@ struct Line {
     open: bool,
     /// Milliseconds since the note began.
     age: f64,
+    /// Milliseconds until the next note, if it is the next step that brings one, and the
+    /// syllables of this note and that.
+    soon: Option<f64>,
+    word: [usize; 2],
     loud: f64,
     turns: f64,
 }
@@ -711,6 +716,15 @@ impl Band {
         self.room(c.room);
     }
 
+    /// A piece nobody wrote, for the choir alone, see [`crate::impromptu`].
+    pub fn impromptu(&mut self, seed: u64, mood: Mood) {
+        self.stand(crate::impromptu::compose(seed, mood));
+        for who in 0..PLAYERS {
+            self.level(who, f64::from(u8::from(who == Player::Choir as usize)), 0);
+        }
+        self.room(0.75);
+    }
+
     /// Go on from this step.
     pub fn place(&mut self, step: usize) {
         (self.place, self.step) = (step.clamp(self.span[0], self.span[1] - 1) as f64 - self.span[0] as f64, None);
@@ -812,8 +826,18 @@ impl Band {
             };
         }
         let left = 1.0 - self.place.fract();
+        // slowly faster, most of it late
+        let gone = (self.place / (to - from) as f64).min(1.0);
+        let faster = 1.0 + (self.tempo[1] - 1.0) * gone * gone;
+        let pace = self.turn(from + whole).map_or(1.0, |t| t.pace)
+            * f64::from(self.touch((from as f64 + self.place).min(to as f64 - 0.5)).pace);
+        // steps in a millisecond
+        let goes = self.tempo[0] * pace * faster * self.split as f64 / 60_000.0;
+        // all who begin together say the same
+        let says = |s: usize| (s as u32).wrapping_mul(0x9E37_79B1) as usize >> 9;
         for (v, l) in self.lines.iter_mut().enumerate() {
             l.age += 1.0;
+            l.soon = None;
             // the last chord stands a little into the silence
             let Some(s) = step else {
                 l.open &= whole < to - from + self.split;
@@ -822,7 +846,9 @@ impl Band {
             match self.page[v][s] {
                 0 => l.open = false,
                 HOLD => {}
-                key if begins => *l = Line { key: f64::from(key), open: true, age: 0.0, ..*l },
+                key if begins => {
+                    *l = Line { key: f64::from(key), open: true, age: 0.0, soon: None, word: [says(s), 0], ..*l }
+                }
                 _ => {}
             }
             // a note ends a little before the next one
@@ -833,16 +859,13 @@ impl Band {
             } else {
                 0
             };
+            l.word[1] = says(s + 1);
+            l.soon = (next > HOLD).then_some(left / goes);
             if next != HOLD && left < 0.16 {
                 l.open = false;
             }
         }
-        // slowly faster, most of it late
-        let gone = (self.place / (to - from) as f64).min(1.0);
-        let faster = 1.0 + (self.tempo[1] - 1.0) * gone * gone;
-        let pace = self.turn(from + whole).map_or(1.0, |t| t.pace)
-            * f64::from(self.touch((from as f64 + self.place).min(to as f64 - 0.5)).pace);
-        self.place += self.tempo[0] * pace * faster * self.split as f64 / 60_000.0;
+        self.place += goes;
         let long = (to - from + rest) as f64;
         if self.place >= long {
             self.place -= long;
@@ -1119,7 +1142,8 @@ impl Band {
         let voices = |w: Player| -> [Voice; LINES] {
             core::array::from_fn(|v| {
                 let (l, w) = (&self.lines[v], w as usize);
-                Voice { key: l.key, open: l.open, age: l.age, share: [before[v][w], self.share[v][w]] }
+                let share = [before[v][w], self.share[v][w]];
+                Voice { key: l.key, open: l.open, age: l.age, share, soon: l.soon, word: l.word }
             })
         };
         let loud = level[Player::Harp as usize];
@@ -1135,8 +1159,8 @@ impl Band {
         let loud = level[Player::Choir as usize];
         if loud != [0.0; 2] {
             let voices = voices(Player::Choir);
-            let mouth = self.mouth.unwrap_or_else(|| vowel((f64::from(self.swell) - 0.5) / 0.95));
-            self.choir.sing(&voices, mouth, loud, &mut near);
+            let meant = (f64::from(self.swell) - 0.5) / 0.95;
+            self.choir.sing(&voices, self.mouth, meant, loud, &mut near);
         }
         for (w, lines) in [(Player::Harp, LINES), (Player::Guitars, Guitars::LINES), (Player::Choir, LINES)] {
             // they are heard together, and who watches the lines sees who sounds

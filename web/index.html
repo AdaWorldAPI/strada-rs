@@ -57,6 +57,7 @@ h1 { margin: 0; font-size: clamp(54px, 11vw, 150px); line-height: .9; letter-spa
 .player .fader { flex: 1; }
 #bandBar .fader span { min-width: 4em; }
 .player select { min-height: 36px; padding: 4px 6px; font-size: 14px; }
+#lead .grow { flex: 1 1 220px; display: grid; gap: 4px; }
 #lips { width: 150px; height: 110px; touch-action: none; cursor: grab; border: 1px solid var(--line, #333); border-radius: 6px; }
 #ribbon { width: 100%; height: 84px; cursor: pointer; }
 #others { color: var(--soft); font-size: 14px; }
@@ -215,6 +216,9 @@ option { background: var(--night); }
       <div class="row" id="lead" hidden>
         <canvas id="lips" tabindex="0" role="img" aria-label="The choir's mouth. Drag up and down to open it, left for oo, right for ee."></canvas>
         <div><strong>The choir's mouth</strong><br><span id="lipsSay"></span><br><button type="button" id="lipsFree" hidden>Let the music open it</button></div>
+        <div class="grow"><button type="button" id="newSong" class="first">Sing something new</button>
+          <label class="fader"><span>Sad to glad</span> <input type="range" id="glad" min="0" max="100" value="80"></label>
+          <label class="fader"><span>Calm to awake</span> <input type="range" id="awake" min="0" max="100" value="50"></label></div>
       </div>
       <div class="row">
         <label class="fader"><span>Tempo</span> <input type="range" id="tempo" min="30" max="240"> <output id="tempoOut"></output></label>

@@ -24,6 +24,7 @@ pub mod gesture;
 pub mod graph;
 pub mod harmony;
 pub mod helix;
+pub mod impromptu;
 pub mod improvise;
 pub mod insight;
 pub mod lift;

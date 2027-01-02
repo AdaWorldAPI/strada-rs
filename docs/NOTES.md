@@ -797,12 +797,21 @@ Most of what is left is the string: friction, rosin and waves, where every sampl
   makes sums and differences of what goes through it, so chords stay clean only if each tone has its own. The
   ear of the player holds a tone by how much the loudspeaker gives back. A first version sent the sound
   through the air into the string; it caught on the third and fourth partial and lost the melody.
-- **Choir.** Three singers a line, partials with exact pitch in front of a mouth of three numbers: jaw, pursed,
-  wide. With these three a face elsewhere moves its lips (myth, `deploy/face/web/voice.js`). Resonances
-  after Peterson and Barney 1952. Above the first resonance singers open their mouths, and so do these. Words
-  they cannot sing yet, only vowels.
+- **Choir.** Three singers a line, sums of partials with exact pitch. How loud each partial is comes from
+  `mouths.rs`, measured by the Ada session on nine generic voices of Kokoro 82M (Apache-2.0) for eleven sounds,
+  made brighter as singing is. They sing syllables without a meaning; the consonant comes up to 90 ms before the beat
+  and the vowel on it, which is possible because the page is known ahead. A mouth is three numbers, jaw, pursed
+  and wide, the same with which a face elsewhere moves its lips (myth, `deploy/face/web/voice.js`).
+- **Something nobody wrote.** `impromptu::sing(seed, mood)` gives a piece of eight bars as sound (24 kHz, one
+  channel, i16) and the lips of the first singer, `[ms, jaw, pursed, wide]`. It is composed from its end: a
+  cadence, and before it only chords from which the next can be reached. Glad and awake choose mode, pace,
+  height and movement. 120 pieces: all come home, 110 and more have a melody of their own.
 
 In WebAssembly, one thread: the swan with strings 4.3 times real time, six guitars with organ 19, the choir 14.
+
+**Singing voice conversion** (so-vits-svc, RVC) turns one recorded singer into another. It needs somebody who sings
+first, and here nobody does. What it has in common with this choir: a source with the exact pitch goes in
+before the mouth. The code is AGPL, and none of it is here.
 
 **FARGAN as the singer's voice: tried, not in use.** Codec2-mod-neural's FARGAN takes an all-pole mouth of order
 ten, which is five resonances, and so is ours. Fed with held vowels made that way, "o" and "u" were at best 70 to

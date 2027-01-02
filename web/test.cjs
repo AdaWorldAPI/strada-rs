@@ -101,7 +101,7 @@ const tests = {
     const seen = () => page.evaluate(() => [...(sound.looks.at(-1)?.look.slice(8, 12) || [])]);
     await page.waitForFunction(() => band.step > 3, null, { timeout: 20000 });
     assert((await seen())[0] > 0, "silence");
-    assert.equal(await page.$eval("#concert", (s) => s.options.length), 13);
+    assert.equal(await page.$eval("#concert", (s) => s.options.length), 14);
     // the eye sees the page that is played
     await page.click("#bandTabs [data-part=tracker]");
     await page.waitForFunction(() => band.middle === band.step && band.step > 5, null, { timeout: 20000 });
@@ -132,6 +132,15 @@ const tests = {
     await page.waitForFunction(() => $("lipsSay").textContent === "ee", null, { timeout: 20000 });
     await page.click("#lipsFree");
     await page.waitForFunction(() => $("lipsFree").hidden && $("lipsSay").textContent !== "ee", null, { timeout: 20000 });
+    // it can make something up: another piece each time, and the same again for the same number and mood
+    const song = () => page.evaluate(() => [band.song, band.page().slice(0, 128).join()]);
+    await page.click("#newSong");
+    const [one, notes] = await song();
+    await page.click("#newSong");
+    assert.notEqual((await song())[1], notes);
+    await page.evaluate((n) => band.impromptu(n), one);
+    assert.equal((await song())[1], notes);
+    await page.waitForFunction(() => band.step > 8 && band.step < 128 && $("concert").value === "-1" && sound.looks.at(-1).look[16] > 200, null, { timeout: 20000 });
     await page.click("#bandTabs [data-part=tracker]");
     // a tone typed into an empty page is heard, and the page goes round
     await page.selectOption("#concert", "0");
