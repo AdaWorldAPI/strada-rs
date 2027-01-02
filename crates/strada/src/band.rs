@@ -12,7 +12,7 @@
 //! can be joined into one that does not exist, as Yamaha's workstations did around 1990.
 
 use crate::bow::{Size, flowing_force};
-use crate::company::{Choir, Guitars, Harp, Mouth, Voice};
+use crate::company::{Choir, Guitars, Harp, Mouth, Plane, Voice};
 use crate::impromptu::Mood;
 use crate::insight::{self, Ear, Touch};
 use crate::motion::Rng;
@@ -692,6 +692,18 @@ impl Band {
         self.mouth = mouth;
     }
 
+    /// How the strings of harp and guitars are plucked from now on.
+    pub fn plane(&mut self, plane: Plane) {
+        self.harp.plane(plane);
+        self.guitars.plane(plane);
+    }
+
+    /// Strings that swing in both directions have to settle for one.
+    pub fn decide(&mut self) {
+        self.harp.decide(&mut self.rng);
+        self.guitars.decide(&mut self.rng);
+    }
+
     /// The mouth the choir makes now, and whether it sings. A face can move with it.
     pub fn sings(&self) -> (Mouth, bool) {
         (self.choir.mouth(), !self.choir.silent())
@@ -1240,7 +1252,9 @@ impl Band {
         ];
         out[..head.len()].copy_from_slice(&head);
         let (mouth, _) = self.sings();
-        out[LOOK - 3..].copy_from_slice(&[mouth.jaw, mouth.pursed, mouth.wide].map(|v| v as f32));
+        out[LOOK - 5..LOOK - 2].copy_from_slice(&[mouth.jaw, mouth.pursed, mouth.wide].map(|v| v as f32));
+        let plane = if self.now[Player::Harp as usize] > 0.0 { self.harp.now() } else { self.guitars.now() };
+        out[LOOK - 2..].copy_from_slice(&[plane.height as f32, plane.turn as f32]);
         for (v, o) in [0, 1, BASS].into_iter().zip(out[16..].as_chunks_mut::<LOOK_PLAYER>().0) {
             let l = &self.lines[v];
             let speed = if l.open { 0.4 } else { 0.0 };

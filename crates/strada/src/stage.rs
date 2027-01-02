@@ -291,8 +291,9 @@ const SEAT: usize = 17;
 
 /// Values per player in [`Stage::look`].
 pub const LOOK_PLAYER: usize = 8 + 2 * PARTIALS;
-/// Values in [`Stage::look`].
-pub const LOOK: usize = 16 + 3 * LOOK_PLAYER + 3;
+/// Values in [`Stage::look`]. After the players come what each of them is at, or the lips of the choir,
+/// and how a string of the band swings.
+pub const LOOK: usize = 16 + 3 * LOOK_PLAYER + 5;
 
 /// The whole performance.
 pub struct Stage {

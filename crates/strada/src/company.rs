@@ -112,6 +112,143 @@ impl Loop {
     }
 }
 
+/// How a string is set swinging. Two directions with a share each and a delay between them are a
+/// point on a sphere, as with polarised light: at the north pole it swings straight up and down
+/// against the board, at the south pole along it, and round the axis one direction lags behind.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Plane {
+    /// -1 all along the board, 1 all against it.
+    pub height: f64,
+    /// How far along the board lags behind, in turns of the fundamental, 0 to 1.
+    pub turn: f64,
+}
+
+impl Default for Plane {
+    fn default() -> Self {
+        Plane { height: 0.3, turn: 0.0 }
+    }
+}
+
+/// A string that swings in both directions. Against the board it moves much wood, is loud and soon
+/// spent; along it, it moves little and lasts. As the board holds it less stiffly in one
+/// direction, the two are not quite at the same pitch, so what is left of them beats.
+struct Pair {
+    both: [Loop; 2],
+    /// Sample before, for the smoothing.
+    smooth: [f32; 2],
+    /// Logarithm of what each is still to gain, and the part of it for each time round.
+    rest: [f64; 2],
+    step: [f32; 2],
+    /// Peak of each.
+    loud: [f32; 2],
+    hz: f64,
+    plane: Plane,
+    /// The pluck that is on its way in: samples done, samples in all, strength.
+    pluck: [f32; 3],
+    /// Samples by which the second direction lags.
+    lag: f32,
+    /// Milliseconds since the pluck.
+    age: f64,
+}
+
+impl Pair {
+    fn new() -> Self {
+        Pair {
+            both: [Loop::new(), Loop::new()],
+            smooth: [0.0; 2],
+            rest: [0.0; 2],
+            step: [1.0; 2],
+            loud: [0.0; 2],
+            hz: 100.0,
+            plane: Plane::default(),
+            pluck: [1.0, 1.0, 0.0],
+            lag: 0.0,
+            age: 0.0,
+        }
+    }
+
+    /// Hertz by which the direction along the board is higher.
+    fn apart(hz: f64) -> f64 {
+        0.25 + 0.0008 * hz
+    }
+
+    fn tune(&mut self, hz: f64, seconds: [f64; 2], soft: f64) {
+        self.hz = hz;
+        self.both[0].tune(hz, seconds[0], soft);
+        self.both[1].tune(hz + Self::apart(hz), seconds[1], soft);
+    }
+
+    fn pick(&mut self, plane: Plane, long: f32, strength: f32) {
+        (self.plane, self.pluck, self.age) = (plane, [0.0, long, strength], 0.0);
+        self.lag = (plane.turn.rem_euclid(1.0) * RATE / self.hz) as f32;
+    }
+
+    /// What the pluck gives to each direction in this sample; `shape` from its place and length.
+    #[inline]
+    fn hand(&mut self, shape: impl Fn(f32, f32) -> f32) -> [f32; 2] {
+        let [done, long, strength] = self.pluck;
+        if done >= long + self.lag {
+            return [0.0; 2];
+        }
+        self.pluck[0] += 1.0;
+        let h = self.plane.height.clamp(-1.0, 1.0) as f32;
+        let part = |at: f32, share: f32| {
+            if (0.0..long).contains(&at) { strength * share.sqrt() * shape(at, long) } else { 0.0 }
+        };
+        [part(done, 0.5 + 0.5 * h), part(done - self.lag, 0.5 - 0.5 * h)]
+    }
+
+    fn busy(&self) -> bool {
+        self.pluck[0] < self.pluck[1] + self.lag
+    }
+
+    /// Before each millisecond.
+    fn tick(&mut self) {
+        self.age += 1.0;
+        for ((step, rest), loud) in self.step.iter_mut().zip(&mut self.rest).zip(&mut self.loud) {
+            // most of it within some 30 ms, in steps nobody hears as a click
+            let rounds = self.hz / 1000.0;
+            let part = (*rest * 0.03 / rounds).clamp(-0.3, 0.3);
+            *rest -= part * rounds;
+            *step = part.exp() as f32;
+            *loud *= 0.97;
+        }
+    }
+
+    /// One sample of both directions.
+    #[inline]
+    fn run(&mut self, x: [f32; 2]) -> [f32; 2] {
+        core::array::from_fn(|i| {
+            let s = &mut self.both[i];
+            let y = s.run(x[i]);
+            let now = (y + s.soft * (self.smooth[i] - y)) * self.step[i];
+            self.smooth[i] = y;
+            let now = now.clamp(-4.0, 4.0);
+            s.put(now);
+            self.loud[i] = self.loud[i].max(now.abs());
+            now
+        })
+    }
+
+    /// Where on the sphere it is by now: the height from what is left of both, the turn from how
+    /// far they have run apart.
+    fn now(&self) -> Plane {
+        let [a, b] = self.loud.map(|l| f64::from(l).powi(2));
+        let turn = (self.plane.turn - Self::apart(self.hz) * self.age / 1000.0).rem_euclid(1.0);
+        Plane { height: (a - b) / (a + b).max(1e-30), turn }
+    }
+
+    /// Leave one direction with all there is. Which, is a draw; the odds are their energies.
+    fn decide(&mut self, draw: f64) {
+        let p = 0.5 + 0.5 * self.now().height;
+        let first = draw < p;
+        let gain = |kept: bool, p: f64| if kept { -0.5 * p.max(1e-3).ln() } else { -9.0 };
+        self.rest = [gain(first, p), gain(!first, 1.0 - p)];
+        self.pluck = [1.0, 1.0, 0.0];
+        self.lag = 0.0;
+    }
+}
+
 /// A resonance: two poles and zeros at either end.
 #[derive(Clone, Copy, Default)]
 struct Band {
@@ -142,13 +279,10 @@ impl Band {
 const SCALE: [f64; 7] = [0.0, 2.0, 4.0, 5.0, 7.0, 9.0, 11.0];
 
 struct Gut {
-    string: Loop,
-    /// The pluck that is still on its way in: samples done, samples in all, strength.
-    pluck: [f32; 3],
+    string: Pair,
     /// Milliseconds until the finger lets go.
     wait: u32,
     next: f32,
-    smooth: f32,
     place: usize,
     age: f64,
     damped: bool,
@@ -163,27 +297,23 @@ pub struct Harp {
     felt: [f32; FRAME],
     /// Semitones the pedals add to each of the seven names.
     pedals: [f64; 7],
+    plane: Plane,
+    /// The string plucked last.
+    latest: usize,
 }
 
 impl Harp {
     /// Strings of a concert harp, from the C below the bass staff's ledger lines to G7.
     pub const STRINGS: usize = 47;
+    /// How much is heard of what swings along the board, and how much of it the board feels.
+    const ALONG: f32 = 0.4;
+    const GIVES: f32 = 0.1;
 
     /// A harp in C.
     pub fn new() -> Self {
         let mut harp = Harp {
             strings: (0..Self::STRINGS)
-                .map(|_| Gut {
-                    string: Loop::new(),
-                    pluck: [1.0, 1.0, 0.0],
-                    wait: 0,
-                    next: 0.0,
-                    smooth: 0.0,
-                    place: 1,
-                    age: 1e9,
-                    damped: false,
-                    loud: 0.0,
-                })
+                .map(|_| Gut { string: Pair::new(), wait: 0, next: 0.0, place: 1, age: 1e9, damped: false, loud: 0.0 })
                 .collect(),
             board: [
                 Band::new(105.0, 5.0, 0.7),
@@ -195,6 +325,8 @@ impl Harp {
             ],
             felt: [0.0; FRAME],
             pedals: [0.0; 7],
+            plane: Plane::default(),
+            latest: 0,
         };
         (0..Self::STRINGS).for_each(|i| harp.tighten(i, harp.key(i)));
         harp
@@ -209,7 +341,8 @@ impl Harp {
         let hz = hertz(key);
         let g = &mut self.strings[i];
         // the long ones are wound and ring for many seconds, the short ones are soon gone
-        g.string.tune(hz, 11.0 * (55.0 / hz).powf(0.5), (0.06 + 0.10 * (hz / 500.0).min(2.0)).min(0.30));
+        let long = 11.0 * (55.0 / hz).powf(0.5);
+        g.string.tune(hz, [0.5 * long, 1.7 * long], (0.06 + 0.10 * (hz / 500.0).min(2.0)).min(0.30));
         // near the middle, where it sounds round
         g.place = ((RATE / hz) * (0.42 - 0.10 * (hz / 2000.0).min(1.0))) as usize;
     }
@@ -267,14 +400,30 @@ impl Harp {
     fn release(&mut self, i: usize, strength: f64, wait: u32) {
         let g = &mut self.strings[i];
         (g.wait, g.next, g.age, g.damped) = (wait, strength as f32, -f64::from(wait), false);
+        self.latest = i;
     }
 
     /// Lay the hands on the strings.
     pub fn hush(&mut self) {
         for g in &mut self.strings {
-            g.string.keep *= 0.985;
+            g.string.both.iter_mut().for_each(|s| s.keep *= 0.985);
             g.damped = true;
         }
+    }
+
+    /// How the strings are plucked from now on.
+    pub fn plane(&mut self, plane: Plane) {
+        self.plane = plane;
+    }
+
+    /// Where on the sphere the string plucked last is by now.
+    pub fn now(&self) -> Plane {
+        self.strings[self.latest].string.now()
+    }
+
+    /// Every string that rings goes on in one direction only, see [`Plane`].
+    pub fn decide(&mut self, rng: &mut Rng) {
+        self.strings.iter_mut().filter(|g| g.loud > 1e-5).for_each(|g| g.string.decide(rng.uniform()));
     }
 
     /// Whether nothing is to be heard of it.
@@ -293,7 +442,8 @@ impl Harp {
                 } else {
                     // the finger leaves over a few tenths of a millisecond, slower on thick strings
                     let long = 10.0 + 60.0 / (1.0 + i as f32 / 6.0);
-                    (g.pluck, g.next) = ([0.0, long, g.next], 0.0);
+                    g.string.pick(self.plane, long, g.next);
+                    g.next = 0.0;
                 }
             }
             g.age += 1.0;
@@ -302,30 +452,23 @@ impl Harp {
             let at = (i as f32 / Self::STRINGS as f32 - 0.5) * 0.9;
             let sides = [1.0 - at.max(0.0), 1.0 + at.min(0.0)];
             let mut peak = 0.0f32;
-            let quiet = g.loud < 1e-6 && g.pluck[0] >= g.pluck[1] && !moves;
+            let quiet = g.loud < 1e-6 && !g.string.busy() && !moves;
             if quiet {
                 continue;
             }
             // never more than a part of what the string loses itself, so that it cannot grow
-            let shy = 0.16 * (1.0 - g.string.keep);
+            let shy = 0.16 * (1.0 - g.string.both[0].keep);
+            g.string.tick();
             for (k, (felt, board)) in felt.iter_mut().zip(&self.felt).enumerate() {
-                let [done, long, strength] = g.pluck;
-                let mut x = 0.0;
-                if done < long {
-                    // pulled aside and let go
-                    x = 3.0 * strength * (TAU as f32 * (done + 0.5) / long).sin() / long.sqrt();
-                    g.pluck[0] += 1.0;
-                }
-                let s = &mut g.string;
-                let y = s.run(x + shy * board);
-                let now = y + s.soft * (g.smooth - y);
-                g.smooth = y;
-                let y = now;
-                s.put(y);
+                // pulled aside and let go
+                let [up, along] =
+                    g.string.hand(|done, long| 3.9 * (TAU as f32 * (done + 0.5) / long).sin() / long.sqrt());
+                let y = g.string.run([up + shy * board, along]);
                 // a pluck at a place has no partials that stand still there
-                let heard = y - 0.9 * s.ago(g.place);
-                peak = peak.max(y.abs());
-                *felt += y;
+                let [up, along] = core::array::from_fn(|i| y[i] - 0.9 * g.string.both[i].ago(g.place));
+                let heard = up + Self::ALONG * along;
+                peak = peak.max(y[0].abs()).max(y[1].abs());
+                *felt += y[0] + Self::GIVES * y[1];
                 let u = k as f32 / FRAME as f32;
                 let gain = (level[0] + u * (level[1] - level[0])) * (part[0] + u * (part[1] - part[0]));
                 out[0][k] += 0.55 * gain * sides[0] * heard;
@@ -362,9 +505,7 @@ fn bent(x: f32) -> f32 {
 }
 
 struct Guitar {
-    string: Loop,
-    smooth: f32,
-    pick: [f32; 3],
+    string: Pair,
     hz: f64,
     line: usize,
     cents: f64,
@@ -385,6 +526,7 @@ struct Guitar {
 /// Electric guitars, each through an amplifier of its own.
 pub struct Guitars {
     all: Vec<Guitar>,
+    plane: Plane,
 }
 
 impl Guitars {
@@ -394,9 +536,7 @@ impl Guitars {
     /// Six of them: every line is played twice, never quite the same.
     pub fn new() -> Self {
         let one = |line: usize, cents: f64, at: f32| Guitar {
-            string: Loop::new(),
-            smooth: 0.0,
-            pick: [1.0, 1.0, 0.0],
+            string: Pair::new(),
             hz: 220.0,
             line,
             cents,
@@ -421,7 +561,26 @@ impl Guitars {
                 one(2, -5.0, 0.85),
                 one(2, 3.0, 0.55),
             ],
+            plane: Plane::default(),
         }
+    }
+
+    /// How much of what swings along the coils they take up.
+    const ALONG: f32 = 0.35;
+
+    /// How the strings are picked from now on.
+    pub fn plane(&mut self, plane: Plane) {
+        self.plane = plane;
+    }
+
+    /// Where on the sphere the first string is by now.
+    pub fn now(&self) -> Plane {
+        self.all[0].string.now()
+    }
+
+    /// Every string goes on in one direction only, see [`Plane`].
+    pub fn decide(&mut self, rng: &mut Rng) {
+        self.all.iter_mut().for_each(|g| g.string.decide(rng.uniform()));
     }
 
     /// Whether nothing is to be heard of them.
@@ -436,7 +595,8 @@ impl Guitars {
             if v.open && v.age == 0.0 {
                 // a coin, not a soft pick
                 let hard = 0.8 + 0.3 * rng.uniform();
-                g.pick = [0.0, 14.0 + 6.0 * rng.uniform() as f32, hard as f32];
+                g.string.hz = hertz(v.key);
+                g.string.pick(self.plane, 14.0 + 6.0 * rng.uniform() as f32, hard as f32);
             }
             if !v.open && g.gate < 1e-5 {
                 continue;
@@ -449,31 +609,24 @@ impl Guitars {
                 // a finger slides into the next tone in a few milliseconds
                 g.hz += 0.35 * (hz - g.hz);
             }
-            g.string.tune(g.hz, if v.open { 7.0 } else { 0.12 }, 0.16);
+            g.string.tune(g.hz, if v.open { [5.0, 14.0] } else { [0.12; 2] }, 0.16);
+            g.string.tick();
             let pickup = ((RATE / g.hz) * 0.13) as usize + 1;
             // who wants a tone to stand for ever goes where the loudspeaker pushes the string in
             // time with itself, and the ear says how near
             let want = if v.open { 0.34 } else { 0.0 };
             g.back = (g.back + 0.00025 * (want - g.loud)).clamp(0.0, 0.03);
-            g.string.keep *= 1.0 + g.back;
+            // it pushes across the coils, and that is the direction they hear best
+            g.string.both[0].keep *= 1.0 + g.back;
             let open = f32::from(u8::from(v.open));
             let sides = [0.5 - 0.5 * g.at, 0.5 + 0.5 * g.at];
             let mut peak = 0.0f32;
             for k in 0..FRAME {
-                let [done, long, hard] = g.pick;
-                let mut x = 0.0;
-                if done < long {
-                    x = hard * (0.5 - done / long) * 6.0 / long;
-                    g.pick[0] += 1.0;
-                }
-                let s = &mut g.string;
-                let y = s.run(x);
-                let now = y + s.soft * (g.smooth - y);
-                g.smooth = y;
-                let y = now;
-                s.put(y.clamp(-4.0, 4.0));
-                peak = peak.max(y.abs());
-                let coil = y - s.ago(pickup);
+                let x = g.string.hand(|done, long| (0.5 - done / long) * 6.0 / long);
+                let y = g.string.run(x);
+                peak = peak.max(y[0].abs());
+                let [across, along] = core::array::from_fn(|i| y[i] - g.string.both[i].ago(pickup));
+                let coil = across + Self::ALONG * along;
                 // thin it before the valves, or the low partials bury the rest
                 g.thin[0] += 0.055 * (coil - g.thin[0]);
                 let bright = coil - 0.40 * g.thin[0];
@@ -827,6 +980,65 @@ mod tests {
         play(&mut h, 4_000);
         let later = rms(&play(&mut h, 500));
         assert!(later < 0.5 * first, "{first} {later}");
+    }
+
+    /// Loudness of a harp string plucked like this, in dB, every 100 ms.
+    fn fall(h: &mut Harp, ms: usize) -> Vec<f64> {
+        let mut x = Vec::new();
+        for _ in 0..ms {
+            let mut b = [[0.0; FRAME]; 2];
+            h.play([1.0; 2], |_| 1.0, &mut b);
+            x.extend(mono(&b));
+        }
+        x.chunks(4_800).map(|c| 20.0 * rms(c).log10()).collect()
+    }
+
+    #[test]
+    fn a_string_falls_quickly_first_and_then_lingers() {
+        let slopes = |height: f64| {
+            let mut h = Harp::new();
+            h.plane(Plane { height, turn: 0.0 });
+            h.pluck(69.0, 1.0, 0);
+            let x = fall(&mut h, 8_000);
+            // dB a second, early and late, and what is left in the end
+            [x[2] - x[12], (x[40] - x[75]) / 3.5, x[75] - x[2]]
+        };
+        let [early, late, left] = slopes(0.3);
+        assert!(early > 1.8 * late, "{early} {late}");
+        // against the board alone nothing remains but the strings that ring along
+        let [_, _, alone] = slopes(1.0);
+        assert!(left > alone + 20.0, "{left} {alone}");
+    }
+
+    #[test]
+    fn a_string_that_has_to_decide_keeps_one_direction() {
+        let all = |h: &Harp| h.strings[h.latest].string.loud.iter().map(|l| l * l).sum::<f32>();
+        // what is left of a string 300 ms later, and where it is then
+        let later = |height: f64, rng: Option<&mut Rng>| {
+            let mut h = Harp::new();
+            h.plane(Plane { height, turn: 0.25 });
+            h.pluck(69.0, 1.0, 0);
+            fall(&mut h, 100);
+            let before = all(&h);
+            if let Some(rng) = rng {
+                h.decide(rng);
+            }
+            fall(&mut h, 300);
+            (all(&h) / before, h.now().height)
+        };
+        // time takes its part also of one that swung in this direction alone
+        let time = [later(1.0, None).0, later(-1.0, None).0];
+        let mut rng = Rng::new(5);
+        let mut kept = [0usize; 2];
+        for _ in 0..60 {
+            let (left, height) = later(0.5, Some(&mut rng));
+            let which = usize::from(height < 0.0);
+            assert!(height.abs() > 0.99, "{height}");
+            assert!((0.6..1.7).contains(&(left / time[which])), "{which} {left} {time:?}");
+            kept[which] += 1;
+        }
+        // three to one is what the heights say, a little less after a tenth of a second
+        assert!(kept[1] > 6 && kept[0] > 32, "{kept:?}");
     }
 
     #[test]

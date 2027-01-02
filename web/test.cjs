@@ -132,6 +132,19 @@ const tests = {
     await page.waitForFunction(() => $("lipsSay").textContent === "ee", null, { timeout: 20000 });
     await page.click("#lipsFree");
     await page.waitForFunction(() => $("lipsFree").hidden && $("lipsSay").textContent !== "ee", null, { timeout: 20000 });
+    // strings that swing both ways: the ball is dragged, and who has to decide goes to a pole
+    await page.selectOption("#concert", "9");
+    await page.waitForFunction(() => !$("swing").hidden && $("lead").hidden && $("ballSay").textContent.startsWith("Both"), null, { timeout: 20000 });
+    await page.evaluate(() => $("ball").scrollIntoView({ block: "center" }));
+    const ball = await (await page.$("#ball")).boundingBox();
+    await page.mouse.move(ball.x + 75, ball.y + 75);
+    await page.mouse.down();
+    await page.mouse.move(ball.x + 90, ball.y + 140);
+    await page.mouse.up();
+    await page.waitForFunction(() => $("ballSay").textContent.startsWith("Along") && sound.looks.at(-1).look.at(-2) < -0.5, null, { timeout: 20000 });
+    await page.click("#decide");
+    await page.selectOption("#concert", "11");
+    await page.waitForFunction(() => $("swing").hidden && !$("lead").hidden, null, { timeout: 20000 });
     // it can make something up: another piece each time, and the same again for the same number and mood
     const song = () => page.evaluate(() => [band.song, band.page().slice(0, 128).join()]);
     await page.click("#newSong");

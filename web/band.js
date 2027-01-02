@@ -14,6 +14,7 @@ delete TYPED.Digit0;
 
 class Band {
   constructor() {
+    this.ball = [0.3, 0];
     const w = (this.w = new WebAssembly.Instance(new WebAssembly.Module(sound.binary)).exports);
     w.start(PIECE.band, 0, 0);
     this.names = this.text(...[w.concerts(), w.concerts_at()].reverse()).split("\n");
@@ -110,6 +111,24 @@ class Band {
     lips.onpointerdown = (e) => (lips.setPointerCapture(e.pointerId), lead(e));
     lips.onpointermove = (e) => lips.hasPointerCapture(e.pointerId) && lead(e);
     $("lipsFree").onclick = () => ((this.leads = false), this.act(DO.mouth, -1));
+    // turn the ball: up is against the board, down along it, sideways one direction lags
+    const ball = $("ball");
+    const turn = (dx, dy) => {
+      this.ball = [clamp(this.ball[0] - dy, -1, 1), (this.ball[1] + dx + 1) % 1];
+      this.act(DO.plane, ...this.ball);
+    };
+    let from = [0, 0];
+    ball.onpointerdown = (e) => (ball.setPointerCapture(e.pointerId), (from = [e.clientX, e.clientY]), e.preventDefault());
+    ball.onpointermove = (e) => {
+      if (!ball.hasPointerCapture(e.pointerId)) return;
+      turn((e.clientX - from[0]) / 300, (e.clientY - from[1]) / 60);
+      from = [e.clientX, e.clientY];
+    };
+    ball.onkeydown = (e) => {
+      const d = { ArrowUp: [0, -0.1], ArrowDown: [0, 0.1], ArrowLeft: [-0.05, 0], ArrowRight: [0.05, 0] }[e.key];
+      if (d) turn(...d), e.preventDefault();
+    };
+    $("decide").onclick = () => this.act(DO.decide);
     $("stops").onclick = (e) => {
       const i = e.target.dataset.stop;
       if (i === undefined) return;
@@ -252,8 +271,39 @@ class Band {
     const sings = this.state().levels[PLAYERS.indexOf("Choir")] > 0;
     show("lead", sings);
     if (sings && this.show === "players") this.lips();
+    const swings = ["Harp", "Electric guitars"].some((w) => this.state().levels[PLAYERS.indexOf(w)] > 0);
+    show("swing", swings);
+    if (swings && this.show === "players") this.swing();
     if (this.stale && this.show === "tracker") this.draw();
     if (this.stale && this.show === "why") this.explain();
+  }
+  // the ball with how strings are plucked (ring) and where the one plucked last is by now (dot)
+  swing() {
+    const c = $("ball"),
+      b = c.getBoundingClientRect(),
+      g = c.getContext("2d"),
+      dpr = Math.min(devicePixelRatio || 1, 2);
+    if (!b.width) return;
+    const [height, turn] = sound.looks.at(-1)?.look.slice(-2) || [0, 0],
+      r = b.width * 0.42;
+    (c.width = b.width * dpr), (c.height = b.height * dpr), g.scale(dpr, dpr);
+    g.translate(b.width / 2, b.height / 2);
+    const ring = (w, h, y = 0) => (g.beginPath(), g.ellipse(0, y, w, h, 0, 0, 7), g.stroke());
+    g.strokeStyle = "#8886";
+    ring(r, r);
+    for (const h of [-0.6, 0, 0.6]) ring(r * Math.sqrt(1 - h * h), r * 0.18 * Math.sqrt(1 - h * h), -r * h);
+    // seen from a little above; what lies behind is fainter
+    const at = (h, t) => {
+      const w = Math.sqrt(Math.max(0, 1 - h * h)),
+        a = 2 * Math.PI * t;
+      g.globalAlpha = Math.cos(a) >= 0 || w < 0.05 ? 1 : 0.35;
+      return [r * w * Math.sin(a), -r * h + r * 0.18 * w * Math.cos(a)];
+    };
+    g.beginPath(), g.arc(...at(...this.ball), 8, 0, 7), (g.strokeStyle = "#f0b65a"), (g.lineWidth = 2), g.stroke();
+    g.beginPath(), g.arc(...at(height, turn), 5, 0, 7), (g.fillStyle = "#fff"), g.fill();
+    g.globalAlpha = 1;
+    const h = this.ball[0];
+    $("ballSay").textContent = h > 0.7 ? "Against the board: loud, soon gone" : h < -0.7 ? "Along the board: soft, lasting" : "Both ways: full, then lingering";
   }
   // the mouth the choir makes, from what the page is heard to play
   lips() {
@@ -262,7 +312,7 @@ class Band {
       g = c.getContext("2d"),
       dpr = Math.min(devicePixelRatio || 1, 2);
     if (!b.width) return;
-    const m = sound.looks.at(-1)?.look.slice(-3) || [0, 0, 0];
+    const m = sound.looks.at(-1)?.look.slice(-5, -2) || [0, 0, 0];
     (c.width = b.width * dpr), (c.height = b.height * dpr), g.scale(dpr, dpr);
     const [jaw, pursed, wide] = m,
       w = b.width * (0.24 - 0.13 * pursed * (1 - 0.4 * jaw) + 0.13 * wide),
