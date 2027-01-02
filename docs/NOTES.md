@@ -835,7 +835,9 @@ the page in blocks of 5 ms and allocates nothing for it. The mouth is found as i
 together as in WORLD (both by Morise, written anew here); pitch and breath are found in simpler ways of our own.
 On one spoken sentence, against WORLD with the same curve: pitch 7 cents apart in the middle, levels below 8 kHz within
 2 dB, near 10 kHz 3 dB louder. Put together unchanged it is 5.2 dB from the original, WORLD 4.4. The share of breath
-is bent to what WORLD finds, by hand. Nine times as fast as it sounds (native). All of the speech has to be there first.
+is bent to what WORLD finds, by hand. The curve runs from where the voice begins to where
+it ends: at first it took in the silence around, and in seven sentences of Ada's blend the last tone was heard for 0.13 s
+at most; now it is 0.6 to 1.2 s. Nine times as fast as it sounds (native). All of the speech has to be there first.
 
 **A human as a tube: tried, not in use.** 44 slices of an airway measured by MRI (Story 2008, one man, five vowels)
 over two masses that air sets swinging (after Steinecke and Herzel 1995). For i, e and a the first resonance is
