@@ -57,6 +57,8 @@ h1 { margin: 0; font-size: clamp(54px, 11vw, 150px); line-height: .9; letter-spa
 .player .fader { flex: 1; }
 #bandBar .fader span { min-width: 4em; }
 .player select { min-height: 36px; padding: 4px 6px; font-size: 14px; }
+#saying .grow { flex: 1 1 260px; }
+#saying label.button { display: inline-flex; align-items: center; min-height: 44px; padding: 0 18px; border: 1px solid var(--line); cursor: pointer; }
 #lead .grow { flex: 1 1 220px; display: grid; gap: 4px; }
 .ways { display: flex; flex-wrap: wrap; gap: 6px; }
 .ways button { padding: 8px 10px; }
@@ -216,6 +218,15 @@ option { background: var(--night); }
     <input id="bandStrip" type="range" min="0" max="1000" value="0" aria-label="Place in the piece">
     <div data-of="players">
       <div id="players"></div>
+      <div class="row" id="saying">
+        <div class="grow"><strong>Say something, and it is sung</strong><br>
+          <button type="button" id="say" class="first">Say something</button>
+          <label class="button">A recording<input type="file" id="sayFile" accept="audio/*" hidden></label>
+          <button type="button" id="sayAgain" hidden>Another melody</button>
+          <span id="saySays" role="status"></span></div>
+        <div class="grow"><label class="fader"><span>Sad to glad</span> <input type="range" id="sayGlad" min="0" max="100" value="30"></label>
+          <label class="fader"><span>Calm to awake</span> <input type="range" id="sayAwake" min="0" max="100" value="40"></label></div>
+      </div>
       <div class="row" id="lead" hidden>
         <canvas id="lips" tabindex="0" role="img" aria-label="The choir's mouth. Drag up and down to open it, left for oo, right for ee."></canvas>
         <div><strong>The choir's mouth</strong><br><span id="lipsSay"></span><br><button type="button" id="lipsFree" hidden>Let the music open it</button></div>

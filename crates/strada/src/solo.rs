@@ -22,7 +22,7 @@ pub fn compose(seed: u64, daring: f64) -> (Score, Vec<(usize, usize, Way)>) {
     (0..8).for_each(|_| _ = rng.uniform());
     let daring = daring.clamp(0.0, 1.0);
     let home = 40 + 5 * (2.0 * rng.uniform()) as i32;
-    let chords = way_home::<BARS>(&mut rng);
+    let chords = way_home(&mut rng, BARS);
     // steps of the scale above the lead's home, and the key of one, in a bar
     let key = |d: i32, bar: usize| {
         let (o, s) = (d.div_euclid(7), d.rem_euclid(7));

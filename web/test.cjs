@@ -96,6 +96,33 @@ const tests = {
     assert(steps.every((s) => Math.abs(s - 0.01) < 1e-3), "looks are missing");
   },
 
+  async "what is said is sung, each time differently"(page) {
+    await page.evaluate(() => play("band"));
+    await page.waitForFunction(() => sound.looks.length > 30, null, { timeout: 20000 });
+    // somebody who does not exist says two vowels, at 150 to 190 Hz
+    const r = await page.evaluate(async () => {
+      const n = 48000 * 1.6,
+        pcm = new Int16Array(n);
+      for (let i = 0, a = 0; i < n; i++) {
+        const t = i / 48000,
+          u = t % 0.8;
+        a += (2 * Math.PI * (190 - 40 * (t / 1.6))) / 48000;
+        for (let h = 1; h < 20; h++) pcm[i] += (4000 * Math.sin(h * a) * Math.min(1, u / 0.05, Math.max(0, 0.7 - u) / 0.05)) / (h * (1 + Math.abs(h - (t < 0.8 ? 4 : 2))));
+      }
+      saying.said = { rate: 48000, pcm };
+      const song = async (n) => (await saying.sing(n), [...saying.sung]);
+      const [a, b, c] = [await song(1), await song(2), await song(1)];
+      return { long: a.length / 24000, same: a.join() === c.join(), other: a.join() !== b.join(), loud: Math.max(...a.map(Math.abs)), hushed: sound.out.gain.value, again: !$("sayAgain").hidden };
+    });
+    assert(r.long > 2.5 && r.long < 4 && r.same && r.other && r.loud > 0.5 && r.again, JSON.stringify(r));
+    await page.waitForFunction(() => sound.out.gain.value < 0.05, null, { timeout: 20000 });
+    await page.waitForFunction(() => !saying.source && sound.out.gain.value > 0.5, null, { timeout: 20000 });
+    // without a microphone it says so
+    await page.evaluate(() => (navigator.mediaDevices ? (navigator.mediaDevices.getUserMedia = () => Promise.reject(Error("no"))) : 0));
+    await page.click("#say");
+    await page.waitForFunction(() => $("saySays").textContent.includes("no microphone"), null, { timeout: 20000 });
+  },
+
   async "the band plays what stands on its page"(page) {
     await page.evaluate(() => play("band"));
     const seen = () => page.evaluate(() => [...(sound.looks.at(-1)?.look.slice(8, 12) || [])]);

@@ -48,6 +48,7 @@ pub mod solo;
 pub mod stage;
 pub mod stereo;
 pub mod tune;
+pub mod voice;
 pub mod wood;
 
 /// Output samples per second.

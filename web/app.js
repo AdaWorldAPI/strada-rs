@@ -13,6 +13,7 @@ const $ = (id) => document.getElementById(id);
 const show = (id, on) => ($(id).hidden = !on);
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const sound = new Sound(unpack(instrument));
+const saying = new Say(sound);
 const canvas = $("view");
 let water,
   world,

@@ -133,6 +133,7 @@ pub extern "C" fn tell(cycle: f64, reg: u32, value: u32) {
 
 thread_local! {
     static FILE: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    static SUNG: RefCell<Vec<i16>> = const { RefCell::new(Vec::new()) };
     static BAND: RefCell<[f32; 11 + 2 * PLAYERS]> = const { RefCell::new([0.0; 11 + 2 * PLAYERS]) };
     static TOLD: RefCell<String> = const { RefCell::new(String::new()) };
     static CONCERT_NAMES: RefCell<String> = const { RefCell::new(String::new()) };
@@ -143,6 +144,23 @@ thread_local! {
 pub extern "C" fn midi_room(n: usize) -> usize {
     FILE.replace(vec![0; n]);
     FILE.with_borrow(|f| f.as_ptr() as usize)
+}
+
+/// Sing the speech in the file: one channel of 16 bits at `rate`. Returns how many samples there
+/// are at [`strada::voice::RATE`]; they are at [`sung_at`].
+#[unsafe(no_mangle)]
+pub extern "C" fn say(rate: u32, seed: u32, glad: f64, awake: f64) -> usize {
+    let bytes = FILE.take();
+    let pcm: Vec<i16> = bytes.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b)).collect();
+    let mood = strada::impromptu::Mood { glad, awake };
+    SUNG.replace(strada::voice::sing(&pcm, rate, u64::from(seed), mood).sound);
+    SUNG.with_borrow(Vec::len)
+}
+
+/// Where [`say`] has put it.
+#[unsafe(no_mangle)]
+pub extern "C" fn sung_at() -> usize {
+    SUNG.with_borrow(|s| s.as_ptr() as usize)
 }
 
 /// Put the file on the band's stand. Nothing happens if it is none.
