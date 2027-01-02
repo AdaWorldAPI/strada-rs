@@ -12,7 +12,7 @@ use crate::company::{Choir, Voice};
 use crate::impromptu::{Mood, Sung};
 use crate::motion::Rng;
 use crate::mouths::{self, SOUNDS};
-use crate::resonance::{AROUSAL, CHORDS, Chord, Felt, NONE, Resonance64, Side, WARMTH, progression, speaks, unbuild};
+use crate::resonance::{AROUSAL, CHORDS, Chord, Felt, NONE, Resonance64, Side, WARMTH, longing, speaks, unbuild};
 use core::f64::consts::{PI, TAU};
 use std::sync::LazyLock;
 
@@ -559,6 +559,19 @@ pub struct Curve {
     pub hum: f64,
     /// How softly it is sung, 0 to 1: with more air, less edge, and not so loud.
     pub soft: f64,
+    /// Seconds by which the tone that is held over before home is let down later than the voice moves on.
+    pub clings: f64,
+}
+
+/// What a song may have besides what is felt.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct How {
+    /// How loud others hum below it, see [`Curve::hum`].
+    pub hum: f64,
+    /// How softly; if it is not said, who is near and calm sings softly.
+    pub soft: Option<f64>,
+    /// How much it longs to be home, 0 to 1, see [`longing`].
+    pub longs: f64,
 }
 
 /// A place in the harmony: the chord, above which home, and whether that is a minor one.
@@ -851,10 +864,16 @@ impl Speech {
     }
 
     /// A curve for what is felt, found from its end: the chords say it, each side in its part, see
-    /// [`progression`]. The pulse is even, but each tone waits
+    /// [`crate::resonance::progression`]. The pulse is even, but each tone waits
     /// for the mouth to open or comes a little early with it, and the chords go with the voice. It runs from
     /// where the voice begins to where it ends, as who comes home in a silence is not heard coming home.
     pub fn felt(&self, seed: u64, felt: Resonance64) -> Curve {
+        self.longing(seed, felt, 0.0)
+    }
+
+    /// The same for who longs to be home, 0 to 1: home comes later, and what leads there is held.
+    pub fn longing(&self, seed: u64, felt: Resonance64, longs: f64) -> Curve {
+        let longs = longs.clamp(0.0, 1.0);
         let mut rng = Rng::new(seed ^ 0x50_46);
         (0..8).for_each(|_| _ = rng.uniform());
         let given = |v: i8| if v == NONE { 0.0 } else { f64::from(v) };
@@ -875,9 +894,15 @@ impl Speech {
         let opens: Vec<f64> = self.opens().into_iter().map(time).collect();
         let mut at = vec![from; n];
         let mut end = to;
+        // home stands for two, and for less the longer it was waited for; the time goes to what leads there
+        let lasts = |i: usize| match n - i {
+            1 => 2.0 - 0.9 * longs,
+            2 | 3 => 1.0 + 0.45 * longs,
+            _ => 1.0,
+        };
         for i in (1..n).rev() {
-            let left = (end - from) / if i + 1 == n { i as f64 + 2.0 } else { i as f64 + 1.0 };
-            let want = end - left * if i + 1 == n { 2.0 } else { 1.0 };
+            let left = (end - from) / (0..=i).map(lasts).sum::<f64>();
+            let want = end - left * lasts(i);
             let far = |t: &f64| (t - want).abs();
             at[i] = (opens.iter().copied())
                 .filter(|t| far(t) < 0.42 * left && *t > from + 0.3 * left)
@@ -902,7 +927,7 @@ impl Speech {
             let more = 1.0 + given(felt.sung(speaks(i / 2, bars))[AROUSAL]) / 16.0;
             1.7 * high * more * (PI * (i as f64 / (n - 1) as f64).powf(when)).sin()
         };
-        let chords = progression(felt, bars, &mut rng);
+        let chords = longing(felt, longs, bars, &mut rng);
         let tones = if bars == 1 {
             word(&mut rng, chords[0].shape[1] == 3, home)
         } else {
@@ -910,8 +935,16 @@ impl Speech {
         };
         let me = felt.side(Side::I);
         let soft = (given(me[WARMTH]) - given(me[AROUSAL])) / 14.0;
-        let lands = at.into_iter().zip(&tones).map(|(at, (place, key))| (at, place.pure(*key))).collect();
-        Curve { lands, parts: below(&tones), slow, own: 0.25, ear: 1.0, hum: 0.0, soft: soft.clamp(0.0, 1.0) }
+        let lands: Vec<(f64, f64)> =
+            at.into_iter().zip(&tones).map(|(at, (place, key))| (at, place.pure(*key))).collect();
+        // who clings holds on into the next tone of the voice, unless the two would rub
+        let clings = match n.checked_sub(3) {
+            Some(i) if ![1, 11].contains(&(tones[i + 1].1 - home).rem_euclid(12)) => {
+                0.7 * longs * (lands[i + 2].0 - lands[i + 1].0)
+            }
+            _ => 0.0,
+        };
+        Curve { lands, parts: below(&tones), slow, own: 0.25, ear: 1.0, hum: 0.0, soft: soft.clamp(0.0, 1.0), clings }
     }
 
     /// Lead the voice along the curve.
@@ -1041,11 +1074,14 @@ fn hum(curve: &Curve, sound: &mut Vec<f64>) {
     let mut choir = Choir::new(&mut rng);
     let mut under = Vec::with_capacity(sound.len());
     let (mut past, mut land, mut age) = ([0.0f64; 7], 0, [0.0f64; PARTS]);
+    // the place where what was held over is let down
+    let down = curve.lands.len().saturating_sub(2);
     const SOFT: [f64; 7] = [-0.032, 0.0, 0.282, 0.5, 0.282, 0.0, -0.032];
     for ms in 0..sound.len() / (crate::FRAME / 2) {
         let t = ms as f64 / 1000.0;
         // everybody moves with the voice; what stays the same is not begun again
-        if curve.lands.get(land + 1).is_some_and(|l| l.0 <= t) {
+        let late = if land + 1 == down { curve.clings } else { 0.0 };
+        if curve.lands.get(land + 1).is_some_and(|l| l.0 + late <= t) {
             for (k, age) in age.iter_mut().enumerate() {
                 if (curve.parts[land + 1][k] - curve.parts[land][k]).abs() > 0.5 {
                     *age = 0.0;
@@ -1093,9 +1129,14 @@ pub fn sing_hummed(pcm: &[i16], rate: u32, seed: u64, mood: Mood, hum: f64) -> S
 /// Sing what was said as it is felt, see [`Resonance64`]: what is there, who sings, and who is sung to, in this
 /// order. How softly, 0 to 1, may be said; if it is not, who is near and calm sings softly.
 pub fn sing_felt(pcm: &[i16], rate: u32, seed: u64, felt: Resonance64, hum: f64, soft: Option<f64>) -> Sung {
+    sing_as(pcm, rate, seed, felt, How { hum, soft, longs: 0.0 })
+}
+
+/// Sing what was said as it is felt, in this way.
+pub fn sing_as(pcm: &[i16], rate: u32, seed: u64, felt: Resonance64, how: How) -> Sung {
     let speech = Speech::of(&at_rate(pcm, rate));
-    let curve = speech.felt(seed, felt);
-    speech.sing(&Curve { hum: hum.clamp(0.0, 4.0), soft: soft.unwrap_or(curve.soft), ..curve })
+    let curve = speech.longing(seed, felt, how.longs);
+    speech.sing(&Curve { hum: how.hum.clamp(0.0, 4.0), soft: how.soft.unwrap_or(curve.soft), ..curve })
 }
 
 /// One channel at [`RATE`], from any other rate.
@@ -1225,6 +1266,7 @@ mod tests {
             ear: 1.0,
             hum: 0.0,
             soft: 0.0,
+            clings: 0.0,
         };
         let sung = s.sing(&curve);
         let x: Vec<f64> = sung.sound.iter().map(|v| f64::from(*v)).collect();
@@ -1271,7 +1313,7 @@ mod tests {
                 let mut any = || (15.0 * rng.uniform()).floor() as i8 - 7;
                 let mut side = || [if minor { -3 } else { 3 }, any(), any(), any(), any()];
                 let felt = Resonance64::new(side(), side(), side());
-                let chords = progression(felt, bars, &mut rng);
+                let chords = longing(felt, [0.0, 0.5, 1.0][seed as usize % 3], bars, &mut rng);
                 let t = tones(&mut rng, &chords, 57, |i| (i as f64 * 0.7).sin() * 7.0);
                 let parts = below(&t);
                 let what = format!(
@@ -1309,6 +1351,35 @@ mod tests {
             }
         }
         assert!(seen.len() > 400 && held > 10, "{} {held}", seen.len());
+    }
+
+    #[test]
+    fn who_longs_comes_home_later_and_has_to_set_out_twice() {
+        use crate::resonance::NOBODY;
+        // the same words three times, so that there is room for a detour
+        let said: Vec<i16> = (0..3).flat_map(|_| spoken(RATE)).collect();
+        let s = Speech::of(&at_rate(&said, RATE));
+        let (mut waits, mut clung) = ([0.0; 2], 0);
+        for seed in 0..30 {
+            let felt = Resonance64::new(NOBODY, [if seed % 2 == 0 { 4 } else { -4 }, 0, 0, 3, 3], NOBODY);
+            let all = [s.longing(seed, felt, 0.0), s.longing(seed, felt, 1.0)];
+            for (w, c) in waits.iter_mut().zip(&all) {
+                let n = c.lands.len();
+                *w += (c.lands[n - 1].0 - c.lands[n - 3].0) / 30.0;
+                assert!(c.lands.is_sorted_by(|a, b| a.0 < b.0), "{:?}", c.lands);
+            }
+            let names: Vec<&str> = all[1].chords().iter().map(|c| c.name).collect();
+            let n = names.len();
+            assert!(n > 4 && names[n - 4] == "V" && ["vi", "♭VI"].contains(&names[n - 3]), "{names:?}");
+            assert!(["V", "Vsus", "vii°"].contains(&names[n - 2]) && ["I", "i"].contains(&names[n - 1]), "{names:?}");
+            clung += usize::from(all[1].clings > 0.2);
+            assert_eq!(all[0].clings, 0.0);
+        }
+        assert!(waits[1] > 1.2 * waits[0] && clung > 10, "{waits:?} {clung}");
+        // and home is still heard
+        let c = s.longing(3, Resonance64::default(), 1.0);
+        let over = s.pitch.iter().rposition(|p| *p > 0.0).unwrap() as f64 * LOOK * c.slow;
+        assert!(over - c.lands.last().unwrap().0 > 0.4, "{over} {:?}", c.lands.last());
     }
 
     #[test]
@@ -1381,6 +1452,7 @@ mod tests {
                 ear,
                 hum: 0.0,
                 soft: 0.0,
+                clings: 0.0,
             });
             let again = Speech::of(&sung.sound.iter().map(|v| f64::from(*v) / 32_768.0).collect::<Vec<_>>());
             let all: Vec<f64> = (70..320).chain(440..660).map(|i| again.pitch[i]).filter(|p| *p > 0.0).collect();

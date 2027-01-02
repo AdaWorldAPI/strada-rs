@@ -263,10 +263,25 @@ pub fn speaks(b: usize, bars: usize) -> Side {
 /// A chord for every bar, found from the end: home, and before it on every place the chord that says best
 /// what the side feels that speaks there, and from which one can go on.
 pub fn progression(r: Resonance64, bars: usize, rng: &mut Rng) -> Vec<Chord> {
+    longing(r, 0.0, bars, rng)
+}
+
+/// The same for somebody who longs to be home, 0 to 1. The chord before home pulls the harder, and who longs much
+/// is led astray once, a step beside home, and has to set out again.
+pub fn longing(r: Resonance64, longs: f64, bars: usize, rng: &mut Rng) -> Vec<Chord> {
     let bars = bars.max(1);
     // at home it is as the other is met
     let met = r.sung(if bars > 2 { Side::Thou } else { Side::I })[VALENCE];
     let home = CHORDS[usize::from(met != NONE && met < 0)];
+    let minor = home.shape == MINOR;
+    let astray = longs > 0.6 && bars > 4;
+    // what a place is bound to, if it is: who sets out, and where that does not lead
+    let bound = |b: usize, c: &Chord| match bars - b {
+        2 if longs > 0.3 => [7, 11].contains(&c.root) && c.shape[1] != 3 || c.name == "vii°",
+        3 if astray => *c == if minor { CHORDS[11] } else { CHORDS[12] },
+        4 if astray => c.name == "V",
+        _ => true,
+    };
     let mut costs = vec![[f64::MAX; CHORDS.len()]; bars];
     let mut next = vec![[0usize; CHORDS.len()]; bars];
     for (i, c) in CHORDS.iter().enumerate() {
@@ -276,7 +291,7 @@ pub fn progression(r: Resonance64, bars: usize, rng: &mut Rng) -> Vec<Chord> {
     }
     for b in (0..bars - 1).rev() {
         let want = r.sung(speaks(b, bars));
-        for (i, c) in CHORDS.iter().enumerate() {
+        for (i, c) in CHORDS.iter().enumerate().filter(|(_, c)| bound(b, c)) {
             let far = c.felt().into_iter().zip(HEARD).filter(|(_, a)| want[*a] != NONE);
             let far = far.map(|(f, a)| (f - f64::from(want[a]) / 3.5).powi(2)).sum::<f64>() * 0.5;
             // who is at home before the end has nowhere to go
