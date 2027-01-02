@@ -587,6 +587,35 @@ impl Place {
     }
 }
 
+/// Chords on the way home. It may begin away from home, and now and then it comes back as they do in church, by
+/// the fourth step and not the fifth.
+fn harmony(rng: &mut Rng, bars: usize) -> Vec<usize> {
+    let mut chords = way_home(rng, bars);
+    if bars == 2 {
+        return vec![[4, 4, 4, 3, 3][(5.0 * rng.uniform()) as usize % 5], 0];
+    }
+    if rng.uniform() < 0.25 {
+        chords[bars - 2] = 3;
+        if bars > 3 {
+            chords[bars - 3] = [0, 5, 2][(3.0 * rng.uniform()) as usize % 3];
+        }
+    }
+    let first = [0, 0, 5, 3, 2][(5.0 * rng.uniform()) as usize % 5];
+    if first != chords[1] {
+        chords[0] = first;
+    }
+    chords
+}
+
+/// What a single word is sung on: a tone of the chord at home, and one beside it or in it before.
+fn word(rng: &mut Rng, minor: bool, home: i32) -> Vec<(Place, i32)> {
+    let here = Place { chord: 0, minor, home };
+    let mut draw = |of: &[i32]| of[((of.len() as f64 * rng.uniform()) as usize).min(of.len() - 1)];
+    let last = draw(&[0, 2, 2, 4]);
+    let first = last + draw(&[1, 1, -1, 2, -2, 3]);
+    vec![(here, here.key(first)), (here, here.key(last))]
+}
+
 /// Chords, and for every place a step of the scale for the voice. There are two places to a
 /// chord, and one for the last. On the first of them the voice is in the chord; on the second it may be
 /// beside it, if it then goes one step into the next.
@@ -598,11 +627,14 @@ fn tones(rng: &mut Rng, chords: &[usize], minor: bool, home: i32, arch: impl Fn(
         let (here, next) = (place(i), steps[i + 1]);
         let to = place(i + 1).key(next);
         let want = arch(i) + 2.4 * (rng.uniform() - 0.5);
+        // what one likes today
+        let taste: [f64; 9] = core::array::from_fn(|_| if n > 3 { 1.6 } else { 6.0 } * rng.uniform());
         let bad = |d: &i32| {
             let key = here.key(*d);
             // who leads goes home, or waits for that
             let stuck = here.leads(key) && to - key != 1 && to != key && i % 2 == 1;
             (f64::from(*d) - want).abs()
+                + taste[(d - next + 4) as usize]
                 + if *d == next { 1.3 } else { 0.0 }
                 + if stuck { 9.0 } else { 0.0 }
                 // home is reached on foot
@@ -610,7 +642,9 @@ fn tones(rng: &mut Rng, chords: &[usize], minor: bool, home: i32, arch: impl Fn(
         };
         steps[i] = (next - 4..=next + 4)
             .filter(|d| (-3..=7).contains(d))
-            .filter(|d| here.fits(here.key(*d)) || (i % 2 == 1 && (d - next).abs() == 1))
+            .filter(|d| {
+                here.fits(here.key(*d)) || (i % 2 == 1 && (d - next).abs() == 1 && (here.key(*d) - to).abs() <= 2)
+            })
             .min_by(|a, b| bad(a).total_cmp(&bad(b)))
             .unwrap_or(next);
     }
@@ -781,9 +815,9 @@ impl Speech {
         // some three quarters of a second from one place to the next, two places to a chord, and the last
         // one stands twice as long
         let pulse = 0.85 - 0.25 * awake;
-        // who says but a word is at home at once
+        // who says but a word has two tones, a short one and one that stands
         let bars = (((to - from) / pulse - 2.0) / 2.0).round().max(0.0) as usize + 1;
-        let n = 2 * bars - 1;
+        let n = if bars > 1 { 2 * bars - 1 } else { 2 };
         let loud = self.loud();
         let opens: Vec<f64> = self.opens().into_iter().map(time).collect();
         let mut at = vec![from; n];
@@ -804,11 +838,20 @@ impl Speech {
                 .unwrap_or(want);
             end = at[i];
         }
-        let home = (self.key().unwrap_or(57.0) + 1.0 + 2.0 * awake).round() as i32;
-        let chords = if bars > 1 { way_home(&mut rng, bars) } else { vec![0] };
-        // up, and down again before the end
-        let arch = |i: usize| (2.5 + 2.5 * awake) * (PI * (i as f64 / (n - 1).max(1) as f64).powf(1.2)).sin();
-        let tones = tones(&mut rng, &chords, glad < 0.45, home, arch);
+        if bars == 1 {
+            at[1] = from + 0.3 * (to - from);
+        }
+        let minor = glad < 0.45;
+        let home = (self.key().unwrap_or(57.0) + 0.5 + 2.0 * awake + rng.uniform()).round() as i32;
+        // up, and down again before the end; where it is highest, and how high, is never the same
+        let (when, high) = (0.7 + 1.1 * rng.uniform(), 1.5 + 2.5 * awake + 2.0 * rng.uniform());
+        let arch = |i: usize| high * (PI * (i as f64 / (n - 1) as f64).powf(when)).sin();
+        let tones = if bars == 1 {
+            word(&mut rng, minor, home)
+        } else {
+            let chords = harmony(&mut rng, bars);
+            tones(&mut rng, &chords, minor, home, arch)
+        };
         let lands = at.into_iter().zip(&tones).map(|(at, (place, key))| (at, place.pure(*key))).collect();
         Curve { lands, parts: below(&tones), slow, own: 0.25, ear: 1.0, hum: 0.0 }
     }
@@ -1156,7 +1199,7 @@ mod tests {
             for (minor, bars) in [(false, 2), (true, 3), (false, 5), (true, 8)] {
                 let mut rng = Rng::new(seed);
                 (0..8).for_each(|_| _ = rng.uniform());
-                let chords = way_home(&mut rng, bars);
+                let chords = harmony(&mut rng, bars);
                 let t = tones(&mut rng, &chords, minor, 57, |i| (i as f64 * 0.7).sin() * 4.0);
                 let parts = below(&t);
                 let what =
@@ -1191,6 +1234,29 @@ mod tests {
             }
         }
         assert!(seen.len() > 400 && held > 200, "{} {held}", seen.len());
+    }
+
+    #[test]
+    fn nothing_is_sung_the_same_way_every_time() {
+        let long = Speech::of(&at_rate(&spoken(RATE), RATE));
+        let word = Speech::of(&at_rate(&spoken(RATE)[..(0.5 * f64::from(RATE)) as usize], RATE));
+        for (s, tones, many) in [(&word, 2, 25), (&long, 3, 20)] {
+            for mood in [SAD, Mood { glad: 0.9, awake: 0.7 }] {
+                let mut seen = std::collections::HashMap::new();
+                for seed in 0..200 {
+                    let c = s.curve(seed, mood);
+                    assert!(c.lands.len() >= tones && c.parts.len() == c.lands.len(), "{:?}", c.lands);
+                    *seen.entry(format!("{:.2?}", c.lands)).or_insert(0) += 1;
+                }
+                let most = seen.values().max().unwrap();
+                // neighbours are no more alike than any two
+                let song = |n: u64| format!("{:.2?}", s.curve(n, mood).lands);
+                let twins = (0..200).filter(|n| song(*n) == song(n + 1)).count() as f64 / 200.0;
+                let any: f64 = seen.values().map(|v| (f64::from(*v) / 200.0).powi(2)).sum();
+                assert!(twins < any + 0.05, "{tones} {twins} {any}");
+                assert!(seen.len() >= many && *most < 30, "{tones} {} {most}", seen.len());
+            }
+        }
     }
 
     #[test]

@@ -845,7 +845,10 @@ sentences 22 of 52 tones began in the middle of a vowel. Now a tone begins where
 what came out and mends it: tones that stand are 22 cents off in the middle instead of 38, with the vibrato in
 both, which now comes late. Every second tone is in its chord; the others go one step into the next. Four
 voices of the choir may hum the chords, tuned pure, moving with the voice; before home one of them holds a tone
-over and lets it down. The pulse is that of somebody who sings alone and is followed, no metronome.
+over and lets it down. The pulse is that of somebody who sings alone and is followed, no metronome. At first the rules left
+hardly a choice: of 200 numbers a question got 7 songs, one of them 134 times, and a single word always the same (the
+Ada session noticed). Now it may begin away from home, come back by the fourth step, and likes another way each time: 74
+songs for the question, about 30 for a word or a short sentence, the commonest 26 times at most.
 
 **A human as a tube: tried, not in use.** 44 slices of an airway measured by MRI (Story 2008, one man, five vowels)
 over two masses that air sets swinging (after Steinecke and Herzel 1995). For i, e and a the first resonance is

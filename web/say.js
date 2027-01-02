@@ -74,16 +74,21 @@ class Say {
     await this.sing();
   }
   // the same words on another melody each time
-  async sing(song = 1 + Math.floor(Math.random() * 1e6)) {
+  async sing(given) {
     if (!this.said) return;
     this.tell("One moment…");
     this.worker ??= new Worker(URL.createObjectURL(new Blob([`(${sayMain})()`], { type: "text/javascript" })));
-    const pcm = this.said.pcm.slice();
-    const sung = await new Promise((done, no) => {
+    const ask = (song) => new Promise((done, no) => {
       this.worker.onmessage = (e) => done(e.data);
       this.worker.onerror = no;
-      this.worker.postMessage({ binary: this.sound.binary, pcm, rate: this.said.rate, song, glad: number("sayGlad") / 100, awake: number("sayAwake") / 100, hum: number("sayHum") / 50 });
+      this.worker.postMessage({ binary: this.sound.binary, pcm: this.said.pcm.slice(), rate: this.said.rate, song, glad: number("sayGlad") / 100, awake: number("sayAwake") / 100, hum: number("sayHum") / 50 });
     }).catch(() => null);
+    // a short sentence has few songs, and the last one again is not another one
+    let sung = null;
+    for (let tries = 0; tries < 6; tries++) {
+      sung = await ask(given ?? 1 + Math.floor(Math.random() * 1e6));
+      if (given || !sung || sung.length !== this.sung?.length || sung.some((v, i) => v !== this.sung[i])) break;
+    }
     if (!sung?.length) {
       this.hush(false);
       return this.tell("There was nothing to sing.");

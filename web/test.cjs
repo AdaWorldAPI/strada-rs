@@ -114,10 +114,13 @@ const tests = {
       }
       saying.said = { rate: 48000, pcm };
       const song = async (n) => (await saying.sing(n), [...saying.sung]);
-      const [a, b, c] = [await song(1), await song(2), await song(1)];
+      const [a, c] = [await song(1), await song(1)];
+      // whoever wants another one gets another one, every time
+      const more = [c.join()];
+      for (let i = 0; i < 4; i++) more.push((await saying.sing(), saying.sung.join()));
       $("sayHum").value = 0;
       const alone = await song(1);
-      return { long: a.length / 24000, same: a.join() === c.join(), other: a.join() !== b.join(), loud: Math.max(...a.map(Math.abs)), hums: a.length - alone.length, hushed: sound.out.gain.value, again: !$("sayAgain").hidden };
+      return { long: a.length / 24000, same: a.join() === c.join(), other: more.every((m, i) => !i || m !== more[i - 1]), loud: Math.max(...a.map(Math.abs)), hums: a.length - alone.length, hushed: sound.out.gain.value, again: !$("sayAgain").hidden };
     });
     assert(r.long > 2.5 && r.long < 5 && r.hums > 5000 && r.same && r.other && r.loud > 0.5 && r.again, JSON.stringify(r));
     await page.waitForFunction(() => sound.out.gain.value < 0.05, null, { timeout: 20000 });
