@@ -29,6 +29,7 @@ pub mod insight;
 pub mod lift;
 pub mod manner;
 pub mod motion;
+pub mod mouths;
 pub mod observe;
 pub mod orchestra;
 pub mod part;
