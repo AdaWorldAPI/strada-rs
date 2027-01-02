@@ -141,11 +141,19 @@ pub enum Action {
     Mouth,
     /// A new piece for the choir: its number, how glad and how awake it is, each 0 to 1.
     Impromptu,
+    /// How strings are plucked: height -1 to 1 and turn 0 to 1 on the sphere of [`crate::company::Plane`].
+    Plane,
+    /// Strings that swing in two directions have to settle for one.
+    Decide,
+    /// What guitarists do for every note, a number in [`crate::guitar::Way::ALL`], or -1 for what the piece wants.
+    Way,
+    /// A new solo: its number, and how daring it is, 0 to 1.
+    Solo,
 }
 
 impl Action {
     /// Actions in the order of their addresses.
-    pub const ALL: [Action; 28] = [
+    pub const ALL: [Action; 32] = [
         Action::Release,
         Action::Levels,
         Action::Body,
@@ -174,6 +182,10 @@ impl Action {
         Action::Understand,
         Action::Mouth,
         Action::Impromptu,
+        Action::Plane,
+        Action::Decide,
+        Action::Way,
+        Action::Solo,
     ];
 }
 
@@ -291,6 +303,12 @@ impl Director {
                 Action::Place => band.place(n),
                 Action::Understand => band.understand(a != 0.0),
                 Action::Impromptu => band.impromptu(n as u64, crate::impromptu::Mood { glad: b, awake: c }),
+                Action::Plane => band.plane(crate::company::Plane { height: a, turn: b }),
+                Action::Decide => band.decide(),
+                Action::Way => {
+                    band.way((a >= 0.0).then(|| crate::guitar::Way::ALL.get(n).copied()).flatten());
+                }
+                Action::Solo => band.solo(n as u64, b),
                 Action::Mouth => band.mouth((a >= 0.0).then_some(crate::company::Mouth { jaw: a, pursed: b, wide: c })),
                 Action::Score if n == 0 => band.clear(),
                 Action::Score => band.concert(n - 1),
@@ -357,7 +375,11 @@ impl Director {
             | Action::Place
             | Action::Understand
             | Action::Mouth
-            | Action::Impromptu => {}
+            | Action::Impromptu
+            | Action::Plane
+            | Action::Decide
+            | Action::Way
+            | Action::Solo => {}
             Action::Ear => {
                 self.stage.listens = [Listens::Deaf, Listens::Itself, Listens::Another][(a.max(0.0) as usize).min(2)]
             }

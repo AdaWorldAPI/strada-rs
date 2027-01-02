@@ -514,7 +514,7 @@ class Desk {
     this.blocks.set(k, [left, right]);
     this.newest = k;
     if (this.blocks.size > 300) this.blocks.delete(this.blocks.keys().next().value);
-    this.played.push([k, look[16], look[17], look[18], look[19], look[21], look.at(-3)]);
+    this.played.push([k, look[16], look[17], look[18], look[19], look[21], look.at(-5)]);
     if (this.played.length > 1500) this.played.splice(0, 500);
   }
   // ---- the water: both decks as they are mixed

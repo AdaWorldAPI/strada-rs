@@ -1,5 +1,5 @@
 //! The three newcomers alone, as files: `company out-prefix`.
-use strada::{FRAME, company::*, motion::Rng};
+use strada::{FRAME, company::*, guitar::Guitars, motion::Rng};
 
 fn main() {
     let out = std::env::args().nth(1).expect("where to");
@@ -24,6 +24,7 @@ fn main() {
                 share: [1.0; 2],
                 soon: (n < 3 && age > 2200.0).then_some(2500.0 - age),
                 word: [n + 1, n + 2],
+                ..Voice::default()
             });
             let mut b = [[0.0; FRAME]; 2];
             match who {
