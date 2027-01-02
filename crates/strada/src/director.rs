@@ -136,11 +136,14 @@ pub enum Action {
     Place,
     /// Play by what the score means (1), or as it is written (0).
     Understand,
+    /// The choir's mouth: jaw, pursed and wide, each 0 to 1. With a jaw below 0 the music
+    /// opens it again.
+    Mouth,
 }
 
 impl Action {
     /// Actions in the order of their addresses.
-    pub const ALL: [Action; 26] = [
+    pub const ALL: [Action; 27] = [
         Action::Release,
         Action::Levels,
         Action::Body,
@@ -167,6 +170,7 @@ impl Action {
         Action::Score,
         Action::Place,
         Action::Understand,
+        Action::Mouth,
     ];
 }
 
@@ -283,6 +287,7 @@ impl Director {
                 Action::Span => band.span(n, m, k),
                 Action::Place => band.place(n),
                 Action::Understand => band.understand(a != 0.0),
+                Action::Mouth => band.mouth((a >= 0.0).then_some(crate::company::Mouth { jaw: a, pursed: b, wide: c })),
                 Action::Score if n == 0 => band.clear(),
                 Action::Score => band.concert(n - 1),
                 Action::Room => band.room(a),
@@ -346,7 +351,8 @@ impl Director {
             | Action::Span
             | Action::Score
             | Action::Place
-            | Action::Understand => {}
+            | Action::Understand
+            | Action::Mouth => {}
             Action::Ear => {
                 self.stage.listens = [Listens::Deaf, Listens::Itself, Listens::Another][(a.max(0.0) as usize).min(2)]
             }

@@ -1,4 +1,4 @@
-//! Scores for the band: a MIDI file put on the sequencer's page, and eight that are
+//! Scores for the band: a MIDI file put on the sequencer's page, and eleven that are
 //! already there.
 //!
 //! The page has one key a line, so chords have to be dealt out. The highest tone goes to
@@ -352,9 +352,9 @@ pub struct Concert {
     /// Beats a minute, and how many times faster at the end.
     pub tempo: [f64; 2],
     /// Levels of strings, flute, piano and organ.
-    pub levels: [f64; 4],
+    pub levels: [f64; PLAYERS],
     /// Which part of its notes each gives: 0 all, 1 the beginning, 2 the rest.
-    pub parts: [usize; 4],
+    pub parts: [usize; PLAYERS],
     /// Organ stops, and whether they are drawn on the way.
     pub stops: (u16, bool),
     /// From a parlour at 0 to a cathedral at 1.
@@ -390,13 +390,15 @@ macro_rules! notes {
 }
 
 /// The concerts. All are old enough to belong to everybody, and so do the editions, which
-/// are Mutopia's. `examples/bake.rs` made the pages from their MIDI files.
-pub const CONCERTS: [Concert; 8] = [
+/// are Mutopia's. `examples/bake.rs` made the pages from their MIDI files. The swan and the king
+/// are arranged for this band; the middle of the swan is a sequence of its theme and not
+/// Tchaikovsky's.
+pub const CONCERTS: [Concert; 11] = [
     Concert {
         name: "Bach: Brandenburg Concerto No. 2",
         tempo: [94.0, 1.0],
-        levels: [0.0, 0.0, 0.0, 1.0],
-        parts: [0; 4],
+        levels: [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
+        parts: [0; PLAYERS],
         stops: (0, true),
         room: 0.92,
         turns: &BRANDENBURG,
@@ -405,8 +407,8 @@ pub const CONCERTS: [Concert; 8] = [
     Concert {
         name: "Bach: Toccata and Fugue in D minor",
         tempo: [58.0, 1.0],
-        levels: [0.0, 0.0, 0.0, 1.0],
-        parts: [0; 4],
+        levels: [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
+        parts: [0; PLAYERS],
         stops: (0, true),
         room: 1.0,
         turns: &TOCCATA,
@@ -415,8 +417,8 @@ pub const CONCERTS: [Concert; 8] = [
     Concert {
         name: "Grieg: In the Hall of the Mountain King",
         tempo: [112.0, 1.9],
-        levels: [0.55, 0.0, 0.85, 0.45],
-        parts: [0, 0, 0, 0],
+        levels: [0.55, 0.0, 0.85, 0.45, 0.0, 0.0, 0.0],
+        parts: [0; PLAYERS],
         stops: (0, true),
         room: 0.45,
         turns: &[],
@@ -425,8 +427,8 @@ pub const CONCERTS: [Concert; 8] = [
     Concert {
         name: "Bach: Brandenburg Concerto No. 5",
         tempo: [84.0, 1.0],
-        levels: [0.75, 0.9, 0.7, 0.0],
-        parts: [0; 4],
+        levels: [0.75, 0.9, 0.7, 0.0, 0.0, 0.0, 0.0],
+        parts: [0; PLAYERS],
         stops: (EIGHT, false),
         room: 0.35,
         turns: &[],
@@ -435,8 +437,8 @@ pub const CONCERTS: [Concert; 8] = [
     Concert {
         name: "Beethoven: Symphony No. 5",
         tempo: [208.0, 1.0],
-        levels: [0.9, 0.35, 0.45, 0.55],
-        parts: [0; 4],
+        levels: [0.9, 0.35, 0.45, 0.55, 0.0, 0.0, 0.0],
+        parts: [0; PLAYERS],
         stops: (SIXTEEN | EIGHT | FOUR | TWO | TRUMPET, false),
         room: 0.55,
         turns: &[],
@@ -445,8 +447,8 @@ pub const CONCERTS: [Concert; 8] = [
     Concert {
         name: "Mozart: Rondo alla Turca",
         tempo: [126.0, 1.0],
-        levels: [0.0, 0.0, 1.0, 0.0],
-        parts: [0; 4],
+        levels: [0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0],
+        parts: [0; PLAYERS],
         stops: (EIGHT, false),
         room: 0.2,
         turns: &[],
@@ -455,8 +457,8 @@ pub const CONCERTS: [Concert; 8] = [
     Concert {
         name: "Bach: Concerto for two violins",
         tempo: [88.0, 1.0],
-        levels: [1.0, 0.0, 0.3, 0.3],
-        parts: [0; 4],
+        levels: [1.0, 0.0, 0.3, 0.3, 0.0, 0.0, 0.0],
+        parts: [0; PLAYERS],
         stops: (EIGHT | FOUR, false),
         room: 0.5,
         turns: &[],
@@ -465,12 +467,42 @@ pub const CONCERTS: [Concert; 8] = [
     Concert {
         name: "Bach: Prelude in C, for an instrument that does not exist",
         tempo: [66.0, 1.0],
-        levels: [0.0, 0.5, 1.0, 0.8],
-        parts: [0, 2, 1, 2],
+        levels: [0.0, 0.5, 1.0, 0.8, 0.0, 0.0, 0.0],
+        parts: [0, 2, 1, 2, 0, 0, 0],
         stops: (EIGHT | FOUR, false),
         room: 0.8,
         turns: &[],
         notes: notes!("prelude"),
+    },
+    Concert {
+        name: "After Tchaikovsky: the swan, with a harp",
+        tempo: [72.0, 1.0],
+        levels: [0.75, 0.55, 0.0, 0.0, 0.9, 0.0, 0.0],
+        parts: [0; PLAYERS],
+        stops: (EIGHT, false),
+        room: 0.6,
+        turns: &[],
+        notes: notes!("swan"),
+    },
+    Concert {
+        name: "God Save the King, for six electric guitars",
+        tempo: [76.0, 1.0],
+        levels: [0.0, 0.0, 0.0, 0.35, 0.0, 0.9, 0.0],
+        parts: [0; PLAYERS],
+        stops: (IMAGINED | SIXTEEN | EIGHT, false),
+        room: 0.55,
+        turns: &[],
+        notes: notes!("guitars"),
+    },
+    Concert {
+        name: "Tallis: If ye love me, for a choir",
+        tempo: [66.0, 1.0],
+        levels: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0],
+        parts: [0; PLAYERS],
+        stops: (EIGHT, false),
+        room: 0.9,
+        turns: &[],
+        notes: notes!("tallis"),
     },
 ];
 

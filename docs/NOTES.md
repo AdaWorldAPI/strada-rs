@@ -785,3 +785,45 @@ samples in F64 the bridge is off by 113 dB less than the sound, the ears by 74.
 
 Most of what is left is the string: friction, rosin and waves, where every sample needs the one before.
 
+## Harp, electric guitars, choir
+
+`company.rs`. Each is checked by a test: in tune, sounds as long as it should, falls silent.
+
+- **Harp.** 47 strings, each a loop of delay, on one soundboard of six resonances. All feel the board, and
+  none gets back more than a part of what it loses, so nothing can grow. Pluck the A at 220 Hz and the A above
+  it rings, the B hardly. Because she plans from the outcome, a glissando can begin early and end on the
+  arrival. The pedals stand in the key `reason.rs` hears.
+- **Guitars.** Three lines, two guitars each, every one through its own valve amplifier: distortion
+  makes sums and differences of what goes through it, so chords stay clean only if each tone has its own. The
+  ear of the player holds a tone by how much the loudspeaker gives back. A first version sent the sound
+  through the air into the string; it caught on the third and fourth partial and lost the melody.
+- **Choir.** Three singers a line, partials with exact pitch in front of a mouth of three numbers: jaw, pursed,
+  wide. With these three a face elsewhere moves its lips (myth, `deploy/face/web/voice.js`). Resonances
+  after Peterson and Barney 1952. Above the first resonance singers open their mouths, and so do these. Words
+  they cannot sing yet, only vowels.
+
+In WebAssembly, one thread: the swan with strings 4.3 times real time, six guitars with organ 19, the choir 14.
+
+**FARGAN as the singer's voice: tried, not in use.** Codec2-mod-neural's FARGAN takes an all-pole mouth of order
+ten, which is five resonances, and so is ours. Fed with held vowels made that way, "o" and "u" were at best 70 to
+85 % periodic, "a" 60, "e" and "i" noise. It was not checked with real speech, so the fault may lie in how the
+mouth was made. Whole periods at 16 kHz are up to 25 cents off near 440 Hz; playing back a little faster or
+slower would mend that.
+
+## Ending together with somebody who has no score
+
+Not built yet, measured. 8,445 folk songs (Essen collection, by way of music21; the files are for
+non-commercial use and not in this repository) have their phrases marked. At every note, knowing only
+what came before, she says whether the next one ends a phrase, which it is and when. Trained on 2,500 songs, tried
+on 700 others and on 700 from regions she never heard:
+
+| | other songs | other regions | by luck |
+|---|---|---|---|
+| the very last note: end, tone and moment all right | 28 % | 27 % | 6 to 7 % |
+| tone of an end she found | 75 % | 72 % | |
+| moment of an end she found | 70 % | 79 % | |
+| tone and moment where the melody has been heard before | 93, 97 % | 93, 96 % | |
+
+One in three of the ends she calls is one. So she may lean towards an end, but must be able to go on when the
+singer does. On the band's own eight pieces it could not be measured: eight endings are too few.
+

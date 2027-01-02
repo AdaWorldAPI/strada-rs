@@ -14,6 +14,7 @@ pub mod band;
 pub mod belief;
 pub mod bow;
 pub mod circle;
+pub mod company;
 pub mod compose;
 pub mod curve;
 pub mod director;

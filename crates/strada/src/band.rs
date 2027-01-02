@@ -1,4 +1,4 @@
-//! Piano, organ, flute and bowed strings, played by a step sequencer in a room that can
+//! Piano, organ, flute, bowed strings, harp, electric guitars and a choir, played by a step sequencer in a room that can
 //! grow into a cathedral.
 //!
 //! The notes stand in one fixed page of memory: [`LINES`] lines of [`STEPS`] bytes, read
@@ -12,6 +12,7 @@
 //! can be joined into one that does not exist, as Yamaha's workstations did around 1990.
 
 use crate::bow::{Size, flowing_force};
+use crate::company::{Choir, Guitars, Harp, Mouth, Voice, vowel};
 use crate::insight::{self, Ear, Touch};
 use crate::motion::Rng;
 use crate::score::{CONCERTS, Score, Turn};
@@ -302,9 +303,16 @@ pub enum Player {
     Piano,
     /// An organ on all lines.
     Organ,
+    /// A harp on all lines.
+    Harp,
+    /// Electric guitars on the first three lines.
+    Guitars,
+    /// A choir on all lines.
+    Choir,
 }
 
-const PLAYERS: usize = 4;
+/// How many players there are.
+pub const PLAYERS: usize = 7;
 
 /// Which part of each note an instrument gives.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -536,6 +544,13 @@ pub struct Band {
     flute: Tones,
     hammers: [Hammer; HAMMERS],
     bows: [Bow; 3],
+    harp: Harp,
+    /// The string a sweep has come to.
+    swept: usize,
+    guitars: Guitars,
+    choir: Choir,
+    /// The mouth somebody makes for the choir; without it the music opens theirs.
+    mouth: Option<Mouth>,
     hall: Hall,
     rng: Rng,
     noise: u32,
@@ -572,8 +587,8 @@ impl Band {
             step: None,
             ms: 0,
             lines: [Line::default(); LINES],
-            level: [0.0, 0.0, 0.0, 1.0],
-            now: [0.0, 0.0, 0.0, 1.0],
+            level: [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
+            now: [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
             share: [[1.0; PLAYERS]; LINES],
             part: [Part::Whole; PLAYERS],
             stops: drawn(0),
@@ -583,6 +598,11 @@ impl Band {
             flute: Tones::STILL,
             hammers: [Hammer { strings: [Tones::STILL; 3], line: 0, down: false, age: u32::MAX }; HAMMERS],
             bows: [bow(0, Size::Violin, 1), bow(1, Size::Violin, 2), bow(BASS, Size::Cello, 3)],
+            harp: Harp::new(),
+            swept: 0,
+            guitars: Guitars::new(),
+            choir: Choir::new(&mut Rng::new(seed ^ 0xC_401)),
+            mouth: None,
             hall: Hall::new(),
             rng: Rng::new(seed ^ 0xB_A2D),
             noise: 0x2545_F491 ^ seed as u32 | 1,
@@ -660,6 +680,16 @@ impl Band {
     /// Whether she does.
     pub fn understands(&self) -> bool {
         self.understands
+    }
+
+    /// Lead the choir with a mouth, or leave it to the music.
+    pub fn mouth(&mut self, mouth: Option<Mouth>) {
+        self.mouth = mouth;
+    }
+
+    /// The mouth the choir makes now, and whether it sings. A face can move with it.
+    pub fn sings(&self) -> (Mouth, bool) {
+        (self.choir.mouth(), !self.choir.silent())
     }
 
     /// How this place is played, in steps from the start of the piece.
@@ -940,6 +970,37 @@ impl Band {
         }
     }
 
+    /// Pluck what begins, from the bottom up as hands do, and sweep into what was planned.
+    fn harp(&mut self) {
+        if self.now[Player::Harp as usize] <= 0.0 {
+            return;
+        }
+        let Some(step) = self.step else { return };
+        let touch = self.touch(self.span[0] as f64 + self.place);
+        let begins = || self.lines.iter().filter(|l| l.open && l.age == 0.0);
+        let many = begins().count();
+        if many > 0 {
+            self.harp.pedals(touch.home.0, touch.home.1);
+        }
+        for l in begins() {
+            let below = begins().filter(|o| o.key < l.key).count();
+            let wait = if many > 2 { 15 * below as u32 } else { 0 };
+            self.harp.pluck(l.key, 0.75 + 0.15 * self.rng.uniform(), wait);
+        }
+        if touch.sweep {
+            // over four octaves, and the last string comes just before the beat
+            let u = ((self.span[0] as f64 + self.place) / self.split as f64).fract();
+            let to = 10 + (30.0 * (0.25 * u + 0.75 * u * u)) as usize;
+            if step.is_multiple_of(self.split) && u < 0.02 {
+                self.swept = 9;
+            }
+            while self.swept < to {
+                self.swept += 1;
+                self.harp.brush(self.swept, 0.18 + 0.22 * u);
+            }
+        }
+    }
+
     fn bow(&mut self) {
         let on = self.now[Player::Strings as usize] > 0.0;
         for b in &mut self.bows {
@@ -991,6 +1052,7 @@ impl Band {
         self.whistle();
         self.strike();
         self.bow();
+        self.harp();
         // where the stops are written down already, loudness is mostly theirs
         let own = if self.turns.is_empty() { 1.0 } else { 0.3 };
         let planned = self.step.map_or(1.0, |_| self.touch(self.span[0] as f64 + self.place).swell.powf(own));
@@ -1052,6 +1114,37 @@ impl Band {
                 }
             }
             p.heard = !p.tones.silent();
+        }
+        // the three who came later bring a whole millisecond each
+        let voices = |w: Player| -> [Voice; LINES] {
+            core::array::from_fn(|v| {
+                let (l, w) = (&self.lines[v], w as usize);
+                Voice { key: l.key, open: l.open, age: l.age, share: [before[v][w], self.share[v][w]] }
+            })
+        };
+        let loud = level[Player::Harp as usize];
+        if loud != [0.0; 2] && !self.harp.silent() {
+            let part = self.part[Player::Harp as usize];
+            self.harp.play(loud, |ms| part.share(ms), &mut near);
+        }
+        let loud = level[Player::Guitars as usize];
+        if loud != [0.0; 2] {
+            let voices = voices(Player::Guitars);
+            self.guitars.play(&voices, loud, &mut self.rng, &mut near);
+        }
+        let loud = level[Player::Choir as usize];
+        if loud != [0.0; 2] {
+            let voices = voices(Player::Choir);
+            let mouth = self.mouth.unwrap_or_else(|| vowel((f64::from(self.swell) - 0.5) / 0.95));
+            self.choir.sing(&voices, mouth, loud, &mut near);
+        }
+        for (w, lines) in [(Player::Harp, LINES), (Player::Guitars, Guitars::LINES), (Player::Choir, LINES)] {
+            // they are heard together, and who watches the lines sees who sounds
+            for (v, p) in power.iter_mut().enumerate().take(lines) {
+                let l = &self.lines[v];
+                let fades = if w == Player::Harp { (-l.age / 500.0).exp() as f32 } else { f32::from(u8::from(l.open)) };
+                *p += FRAME as f32 * (0.10 * fades * level[w as usize][1]).powi(2);
+            }
         }
         for (i, o) in out.iter_mut().enumerate() {
             let u = i as f32 / FRAME as f32;
@@ -1122,6 +1215,8 @@ impl Band {
             SOUND as f32,
         ];
         out[..head.len()].copy_from_slice(&head);
+        let (mouth, _) = self.sings();
+        out[LOOK - 3..].copy_from_slice(&[mouth.jaw, mouth.pursed, mouth.wide].map(|v| v as f32));
         for (v, o) in [0, 1, BASS].into_iter().zip(out[16..].as_chunks_mut::<LOOK_PLAYER>().0) {
             let l = &self.lines[v];
             let speed = if l.open { 0.4 } else { 0.0 };
@@ -1350,5 +1445,31 @@ mod tests {
             (deaf.join().unwrap(), hearing)
         });
         assert!(hearing > deaf + 0.05, "{deaf:.2} {hearing:.2}");
+    }
+
+    #[test]
+    fn somebody_can_lead_the_choir_and_the_harp_sweeps_into_arrivals() {
+        let mut b = Band::new(7);
+        b.concert(10);
+        assert_eq!(b.players().iter().filter(|p| p.0 > 0.0).count(), 1);
+        play(&mut b, 2_000);
+        let (own, sings) = b.sings();
+        assert!(sings);
+        b.mouth(Some(Mouth { jaw: 0.1, pursed: 0.0, wide: 1.0 }));
+        play(&mut b, 500);
+        let (led, _) = b.sings();
+        assert!(led.wide > 0.95 && own.wide < 0.2, "{own:?} {led:?}");
+        b.mouth(None);
+        play(&mut b, 500);
+        assert!(b.sings().0.wide < 0.2);
+        // on the way to the swan's last chord the hands are already running
+        b.concert(8);
+        let at = b.touches.iter().rposition(|t| t.sweep).unwrap();
+        assert!(b.touches.iter().filter(|t| t.sweep).count() > 1);
+        b.place(at * b.split);
+        play(&mut b, 200);
+        let early = b.swept;
+        play(&mut b, 1_200);
+        assert!(early < 30 && b.swept > 36, "{early} {}", b.swept);
     }
 }
