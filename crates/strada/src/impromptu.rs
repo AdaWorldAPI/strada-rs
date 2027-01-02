@@ -187,7 +187,8 @@ mod tests {
                 let s = compose(seed, mood);
                 assert_eq!(s.steps, BARS * 4 * SPLIT);
                 let r = think(&s);
-                let (end, before) = (r.beats.last().unwrap(), r.beats[r.beats.len() - 5]);
+                // on the first beat of each bar the melody has a tone of the chord, later it may pass through
+                let (end, before) = (r.beats.last().unwrap(), r.beats[r.beats.len() - 8]);
                 let (c, d) = (end.chord.unwrap(), before.chord.unwrap());
                 // V, or the chord on its leading tone, which wants the same
                 assert!([7, 11].contains(&((d.root + 12 - c.root) % 12)), "seed {seed} {mood:?}");
