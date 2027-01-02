@@ -839,6 +839,14 @@ is bent to what WORLD finds, by hand. The curve runs from where the voice begins
 it ends: at first it took in the silence around, and in seven sentences of Ada's blend the last tone was heard for 0.13 s
 at most; now it is 0.6 to 1.2 s. Nine times as fast as it sounds (native). All of the speech has to be there first.
 
+**An ear, and others who hum.** The first songs sounded like somebody in a bathroom, and measured so: in seven
+sentences 22 of 52 tones began in the middle of a vowel. Now a tone begins where the mouth opens, near an even pulse
+(0.5 to 1.1 s apart), or where the voice is weakest: 6 of 40. While it sings, an ear hears the last 40 ms of
+what came out and mends it: tones that stand are 22 cents off in the middle instead of 38, with the vibrato in
+both, which now comes late. Every second tone is in its chord; the others go one step into the next. Four
+voices of the choir may hum the chords, tuned pure, moving with the voice; before home one of them holds a tone
+over and lets it down. The pulse is that of somebody who sings alone and is followed, no metronome.
+
 **A human as a tube: tried, not in use.** 44 slices of an airway measured by MRI (Story 2008, one man, five vowels)
 over two masses that air sets swinging (after Steinecke and Herzel 1995). For i, e and a the first resonance is
 within 110 Hz of his own voice and the second within 230 Hz; "u" is far off. Tension alone gives 86 to 215 Hz. No consonants,
