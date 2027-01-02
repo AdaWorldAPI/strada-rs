@@ -1,6 +1,6 @@
 // Addresses of the actions, in the order of `strada::director::Action::ALL`.
 const DO = Object.fromEntries(
-  ["release", "levels", "body", "touch", "openings", "phase", "spread", "listener", "front", "hand", "handBack", "pluck", "knock", "turn", "sway", "room", "ear", "improvise", "step", "player", "stops", "tempo", "span", "score", "place", "understand"].map((n, i) => [n, i]),
+  ["release", "levels", "body", "touch", "openings", "phase", "spread", "listener", "front", "hand", "handBack", "pluck", "knock", "turn", "sway", "room", "ear", "improvise", "step", "player", "stops", "tempo", "span", "score", "place", "understand", "mouth", "impromptu"].map((n, i) => [n, i]),
 );
 const PIECE = { circle: 0, closed: 1, long: 2, comma: 3, unison: 4, live: 5, strings: 6, stringsClosed: 7, states: 8, band: 64 };
 const ACTS = [0, 1100, 2200, 3200, 4550, 5500, 6100, 7300, 10848].map((f) => (f * 312 * 63) / 985.248);

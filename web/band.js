@@ -3,7 +3,7 @@
 // A second instance of the instrument, which makes no sound, keeps the notes for the eye.
 // It is told the same numbered actions as the one that plays, so both hold the same page.
 
-const PLAYERS = ["Strings", "Flute", "Piano", "Organ"];
+const PLAYERS = ["Strings", "Flute", "Piano", "Organ", "Harp", "Electric guitars", "Choir"];
 const STOP_NAMES = ["10⅔′ for a 32′", "16′", "8′", "4′", "2⅔′", "2′", "1⅗′", "Mixture", "Trumpet 8′", "Bombarde 32′", "Trombone 16′", "Clarion 4′", "Celeste", "Gallery organ", "Hummingbird 1′"];
 // everything but the celeste, which is for quiet places
 const TUTTI = (1 << 14) - 1 - (1 << 12);
@@ -42,8 +42,10 @@ class Band {
   // notes, and how they are played now
   state() {
     const at = this.w.page_state(); // may move the memory, so first
-    const s = new Float32Array(this.w.memory.buffer, at, 19);
-    return { steps: s[1] - s[0], from: s[0], to: s[1], rest: s[2], split: s[3], tempo: s[4], faster: s[5], levels: s.slice(6, 10), parts: s.slice(10, 14), stops: s[14], alone: !!s[15], room: s[16], size: s[17], understands: !!s[18] };
+    const s = new Float32Array(this.w.memory.buffer, at, 11 + 2 * PLAYERS.length);
+    const n = PLAYERS.length,
+      t = 6 + 2 * n;
+    return { steps: s[1] - s[0], from: s[0], to: s[1], rest: s[2], split: s[3], tempo: s[4], faster: s[5], levels: s.slice(6, 6 + n), parts: s.slice(6 + n, t), stops: s[t], alone: !!s[t + 1], room: s[t + 2], size: s[t + 3], understands: !!s[t + 4] };
   }
   page() {
     const at = this.w.page_at();
@@ -68,22 +70,46 @@ class Band {
     this.refresh();
     $("concert").value = "";
   }
+  // a piece nobody wrote; the same number and mood are the same piece
+  impromptu(song = 1 + Math.floor(Math.random() * 1e6)) {
+    this.song = song;
+    this.act(DO.impromptu, song, number("glad") / 100, number("awake") / 100);
+    this.cursor = [0, 0];
+    this.follow = true;
+    this.reasons = null;
+    this.refresh();
+    $("concert").value = "-1";
+  }
   write(key) {
     const [line, step] = this.cursor;
     this.act(DO.step, line, step, key);
   }
   build() {
-    $("concert").innerHTML = this.names.map((n, i) => `<option value="${i + 1}">${n}</option>`).join("") + `<option value="0">An empty page</option><option value="" hidden>Your file</option>`;
+    $("concert").innerHTML = this.names.map((n, i) => `<option value="${i + 1}">${n}</option>`).join("") + `<option value="-1">The choir makes something up</option><option value="0">An empty page</option><option value="" hidden>Your file</option>`;
     $("players").innerHTML = PLAYERS.map(
       (n, i) => `<div class="player"><label class="fader"><span>${n}</span> <input type="range" min="0" max="100" data-level="${i}"></label>
         <select data-part="${i}" aria-label="What the ${n.toLowerCase()} give of each note"><option value="0">whole notes</option><option value="1">only the beginning</option><option value="2">only what follows</option></select></div>`,
     ).join("");
     $("stops").innerHTML = STOP_NAMES.map((n, i) => `<button type="button" data-stop="${i}" aria-pressed="false">${n}</button>`).join("");
-    $("concert").onchange = () => $("concert").value && this.concert(+$("concert").value);
+    $("concert").onchange = () => $("concert").value && (+$("concert").value < 0 ? this.impromptu() : this.concert(+$("concert").value));
+    $("newSong").onclick = () => this.impromptu();
+    for (const id of ["glad", "awake"]) $(id).onchange = () => $("concert").value === "-1" && this.impromptu(this.song);
     $("players").addEventListener("input", (e) => {
       const i = e.target.dataset.level ?? e.target.dataset.part;
       this.act(DO.player, +i, document.querySelector(`[data-level="${i}"]`).value / 100, +document.querySelector(`[data-part="${i}"]`).value);
     });
+    // drag the choir's mouth: down opens it, left is round, right is wide
+    const lips = $("lips");
+    const lead = (e) => {
+      const b = lips.getBoundingClientRect(),
+        x = clamp((e.clientX - b.left) / b.width, 0, 1) * 2 - 1;
+      this.leads = true;
+      this.act(DO.mouth, clamp((e.clientY - b.top) / b.height, 0, 1), Math.max(0, -x), Math.max(0, x));
+      e.preventDefault();
+    };
+    lips.onpointerdown = (e) => (lips.setPointerCapture(e.pointerId), lead(e));
+    lips.onpointermove = (e) => lips.hasPointerCapture(e.pointerId) && lead(e);
+    $("lipsFree").onclick = () => ((this.leads = false), this.act(DO.mouth, -1));
     $("stops").onclick = (e) => {
       const i = e.target.dataset.stop;
       if (i === undefined) return;
@@ -195,7 +221,7 @@ class Band {
   // put the controls where the sound is
   refresh() {
     const s = this.state();
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < PLAYERS.length; i++) {
       document.querySelector(`[data-level="${i}"]`).value = Math.round(100 * s.levels[i]);
       document.querySelector(`[data-part="${i}"]`).value = s.parts[i];
     }
@@ -223,8 +249,31 @@ class Band {
         if (this.step >= 0 && !$("bandStrip").matches(":active")) $("bandStrip").value = (1000 * (this.step - s.from)) / s.steps;
       }
     }
+    const sings = this.state().levels[PLAYERS.indexOf("Choir")] > 0;
+    show("lead", sings);
+    if (sings && this.show === "players") this.lips();
     if (this.stale && this.show === "tracker") this.draw();
     if (this.stale && this.show === "why") this.explain();
+  }
+  // the mouth the choir makes, from what the page is heard to play
+  lips() {
+    const c = $("lips"),
+      b = c.getBoundingClientRect(),
+      g = c.getContext("2d"),
+      dpr = Math.min(devicePixelRatio || 1, 2);
+    if (!b.width) return;
+    const m = sound.looks.at(-1)?.look.slice(-3) || [0, 0, 0];
+    (c.width = b.width * dpr), (c.height = b.height * dpr), g.scale(dpr, dpr);
+    const [jaw, pursed, wide] = m,
+      w = b.width * (0.24 - 0.13 * pursed * (1 - 0.4 * jaw) + 0.13 * wide),
+      h = b.height * (0.03 + 0.26 * jaw + 0.05 * pursed);
+    g.translate(b.width / 2, b.height / 2);
+    const oval = (w, h, tone) => (g.beginPath(), g.ellipse(0, 0, w, h, 0, 0, 7), (g.fillStyle = tone), g.fill());
+    oval(w + 9, h + 8 + 4 * pursed, "#b4545a");
+    oval(w, h, "#1b0d10");
+    if (jaw > 0.25) (g.save(), g.beginPath(), g.ellipse(0, 0, w, h, 0, 0, 7), g.clip(), (g.fillStyle = "#c9727a"), g.beginPath(), g.ellipse(0, h * 1.05, w * 0.7, h * 0.6, 0, 0, 7), g.fill(), g.restore());
+    $("lipsSay").textContent = jaw > 0.62 ? "ah" : pursed > 0.55 ? (jaw > 0.3 ? "oh" : "oo") : wide > 0.5 ? (jaw > 0.3 ? "eh" : "ee") : "uh";
+    show("lipsFree", !!this.leads);
   }
   // what there is to say about the piece, thought through once
   think() {

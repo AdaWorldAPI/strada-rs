@@ -7,6 +7,7 @@ use lance_graph_contract::canonical_node::{NodeGuid, NodeRow};
 use std::cell::{Cell, RefCell};
 use std::sync::LazyLock;
 use strada::FRAME;
+use strada::band::PLAYERS;
 use strada::bow::Muscle;
 use strada::director::{Director, Piece};
 use strada::graph;
@@ -132,7 +133,7 @@ pub extern "C" fn tell(cycle: f64, reg: u32, value: u32) {
 
 thread_local! {
     static FILE: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
-    static BAND: RefCell<[f32; 19]> = const { RefCell::new([0.0; 19]) };
+    static BAND: RefCell<[f32; 11 + 2 * PLAYERS]> = const { RefCell::new([0.0; 11 + 2 * PLAYERS]) };
     static TOLD: RefCell<String> = const { RefCell::new(String::new()) };
     static CONCERT_NAMES: RefCell<String> = const { RefCell::new(String::new()) };
 }
@@ -176,7 +177,7 @@ pub extern "C" fn page_steps() -> usize {
 }
 
 /// How the band plays: first step, the one after the last, steps of silence, steps in a
-/// beat, beats a minute, how many times faster at the end, four levels, four parts, the
+/// beat, beats a minute, how many times faster at the end, a level and a part for each player, the
 /// stops, whether they are drawn by themselves, the room from 0 to 1, its seconds, and whether
 /// she plays by what she understands.
 #[unsafe(no_mangle)]
@@ -184,16 +185,11 @@ pub extern "C" fn page_state() -> usize {
     with(|h| {
         let Some(b) = h.director.band() else { return };
         let ([from, to, rest], [tempo, faster], (stops, alone), p) = (b.round(), b.pace(), b.drawn(), b.players());
-        let mut s = [0.0; 19];
+        let flag = |on: bool| f64::from(u8::from(on));
         let head = [from as f64, to as f64, rest as f64, b.split() as f64, tempo, faster];
-        s.iter_mut().zip(head).for_each(|(s, v)| *s = v as f32);
-        for (i, (level, part)) in p.into_iter().enumerate() {
-            (s[6 + i], s[10 + i]) = (level as f32, part as f32);
-        }
-        let tail =
-            [f64::from(stops), f64::from(u8::from(alone)), b.size(), b.seconds(), f64::from(u8::from(b.understands()))];
-        s[14..].iter_mut().zip(tail).for_each(|(s, v)| *s = v as f32);
-        BAND.set(s);
+        let tail = [f64::from(stops), flag(alone), b.size(), b.seconds(), flag(b.understands())];
+        let all = head.into_iter().chain(p.iter().map(|p| p.0)).chain(p.iter().map(|p| p.1 as f64)).chain(tail);
+        BAND.with_borrow_mut(|s| s.iter_mut().zip(all).for_each(|(s, v)| *s = v as f32));
     });
     BAND.with_borrow(|b| b.as_ptr() as usize)
 }

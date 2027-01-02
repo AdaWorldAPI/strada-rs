@@ -785,3 +785,54 @@ samples in F64 the bridge is off by 113 dB less than the sound, the ears by 74.
 
 Most of what is left is the string: friction, rosin and waves, where every sample needs the one before.
 
+## Harp, electric guitars, choir
+
+`company.rs`. Each is checked by a test: in tune, sounds as long as it should, falls silent.
+
+- **Harp.** 47 strings, each a loop of delay, on one soundboard of six resonances. All feel the board, and
+  none gets back more than a part of what it loses, so nothing can grow. Pluck the A at 220 Hz and the A above
+  it rings, the B hardly. Because she plans from the outcome, a glissando can begin early and end on the
+  arrival. The pedals stand in the key `reason.rs` hears.
+- **Guitars.** Three lines, two guitars each, every one through its own valve amplifier: distortion
+  makes sums and differences of what goes through it, so chords stay clean only if each tone has its own. The
+  ear of the player holds a tone by how much the loudspeaker gives back. A first version sent the sound
+  through the air into the string; it caught on the third and fourth partial and lost the melody.
+- **Choir.** Three singers a line, sums of partials with exact pitch. How loud each partial is comes from
+  `mouths.rs`, measured by the Ada session on nine generic voices of Kokoro 82M (Apache-2.0) for eleven sounds,
+  made brighter as singing is. They sing syllables without a meaning; the consonant comes up to 90 ms before the beat
+  and the vowel on it, which is possible because the page is known ahead. A mouth is three numbers, jaw, pursed
+  and wide, the same with which a face elsewhere moves its lips (myth, `deploy/face/web/voice.js`).
+- **Something nobody wrote.** `impromptu::sing(seed, mood)` gives a piece of eight bars as sound (24 kHz, one
+  channel, i16) and the lips of the first singer, `[ms, jaw, pursed, wide]`. It is composed from its end: a
+  cadence, and before it only chords from which the next can be reached. Glad and awake choose mode, pace,
+  height and movement. 120 pieces: all come home, 110 and more have a melody of their own.
+
+In WebAssembly, one thread: the swan with strings 4.3 times real time, six guitars with organ 19, the choir 14.
+
+**Singing voice conversion** (so-vits-svc, RVC) turns one recorded singer into another. It needs somebody who sings
+first, and here nobody does. What it has in common with this choir: a source with the exact pitch goes in
+before the mouth. The code is AGPL, and none of it is here.
+
+**FARGAN as the singer's voice: tried, not in use.** Codec2-mod-neural's FARGAN takes an all-pole mouth of order
+ten, which is five resonances, and so is ours. Fed with held vowels made that way, "o" and "u" were at best 70 to
+85 % periodic, "a" 60, "e" and "i" noise. It was not checked with real speech, so the fault may lie in how the
+mouth was made. Whole periods at 16 kHz are up to 25 cents off near 440 Hz; playing back a little faster or
+slower would mend that.
+
+## Ending together with somebody who has no score
+
+Not built yet, measured. 8,445 folk songs (Essen collection, by way of music21; the files are for
+non-commercial use and not in this repository) have their phrases marked. At every note, knowing only
+what came before, she says whether the next one ends a phrase, which it is and when. Trained on 2,500 songs, tried
+on 700 others and on 700 from regions she never heard:
+
+| | other songs | other regions | by luck |
+|---|---|---|---|
+| the very last note: end, tone and moment all right | 28 % | 27 % | 6 to 7 % |
+| tone of an end she found | 75 % | 72 % | |
+| moment of an end she found | 70 % | 79 % | |
+| tone and moment where the melody has been heard before | 93, 97 % | 93, 96 % | |
+
+One in three of the ends she calls is one. So she may lean towards an end, but must be able to go on when the
+singer does. On the band's own eight pieces it could not be measured: eight endings are too few.
+

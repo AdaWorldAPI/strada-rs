@@ -65,11 +65,11 @@ impl Chord {
         CHORDS[self.kind].0
     }
 
-    pub(crate) fn dark(self) -> bool {
+    pub fn dark(self) -> bool {
         CHORDS[self.kind].1[1] == 3
     }
 
-    pub(crate) fn tritone(self) -> bool {
+    pub fn tritone(self) -> bool {
         matches!(self.name(), "7" | "dim" | "dim7" | "m7♭5")
     }
 

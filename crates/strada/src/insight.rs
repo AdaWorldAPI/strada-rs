@@ -36,11 +36,16 @@ pub struct Touch {
     /// Where the music breaks, the curve of the tempo and that of the loudness do not run on
     /// into this beat but begin anew with it.
     pub lift: [bool; 2],
+    /// Key the beat stands in: semitones above C, and whether it is minor.
+    pub home: (usize, bool),
+    /// Whether a sweep over the strings of a harp fills this beat and ends on the next.
+    pub sweep: bool,
 }
 
 impl Touch {
     /// As written.
-    pub const PLAIN: Touch = Touch { pace: 1.0, swell: 1.0, stops: EIGHT | FOUR, lift: [false; 2] };
+    pub const PLAIN: Touch =
+        Touch { pace: 1.0, swell: 1.0, stops: EIGHT | FOUR, lift: [false; 2], home: (0, false), sweep: false };
 }
 
 /// A curve ruler: the smooth line through the beats, at `at` between them. It touches the beats
@@ -261,6 +266,13 @@ pub fn touches(r: &Reason, beliefs: &[Belief]) -> Vec<Touch> {
             level[b] = 0.25 * before + 0.5 * was[b] + 0.25 * after;
         }
     }
+    // a great arrival may be swept into, but not one right after another
+    let mut sweep = vec![false; n];
+    for g in goals.iter().filter(|g| g.weight > 0.5 && matches!(g.kind, Kind::Release | Kind::Reunion | Kind::Union)) {
+        if g.at > 0 && !sweep[g.at.saturating_sub(12)..g.at].contains(&true) {
+            sweep[g.at - 1] = true;
+        }
+    }
     let mut out = Vec::with_capacity(n);
     let (mut rung, mut since) = (1usize, 0);
     for b in 0..n {
@@ -272,7 +284,14 @@ pub fn touches(r: &Reason, beliefs: &[Belief]) -> Vec<Touch> {
         }
         let stops = if only[b] != 0 { only[b] } else { LADDER[rung] | add[b] };
         let swell = 10f64.powf(bent(level[b], if level[b] > 0.0 { 4.0 } else { 7.0 }) / 20.0);
-        out.push(Touch { pace: pace[b].clamp(0.55, 1.3) as f32, swell: swell as f32, stops, lift: lift[b] });
+        out.push(Touch {
+            pace: pace[b].clamp(0.55, 1.3) as f32,
+            swell: swell as f32,
+            stops,
+            lift: lift[b],
+            home: r.beats[b].key,
+            sweep: sweep[b],
+        });
     }
     out
 }
