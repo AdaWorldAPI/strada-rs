@@ -828,6 +828,20 @@ Most of what is left is the string: friction, rosin and waves, where every sampl
 
 In WebAssembly, one thread: the swan with strings 4.3 times real time, six guitars with organ 19, the choir 14.
 
+**What was said is sung.** `voice.rs`: a voice is taken apart 200 times a second into pitch, mouth (a smooth curve of
+levels) and share of breath, and lies there as a page. One curve over the whole sentence then leads the folds, found
+from where it lands, while the mouth is read on at about half the speed. It knows no syllables. A beam reads
+the page in blocks of 5 ms and allocates nothing for it. The mouth is found as in CheapTrick and periods are put
+together as in WORLD (both by Morise, written anew here); pitch and breath are found in simpler ways of our own.
+On one spoken sentence, against WORLD with the same curve: pitch 7 cents apart in the middle, levels below 8 kHz within
+2 dB, near 10 kHz 3 dB louder. Put together unchanged it is 5.2 dB from the original, WORLD 4.4. The share of breath
+is bent to what WORLD finds, by hand. Nine times as fast as it sounds (native). All of the speech has to be there first.
+
+**A human as a tube: tried, not in use.** 44 slices of an airway measured by MRI (Story 2008, one man, five vowels)
+over two masses that air sets swinging (after Steinecke and Herzel 1995). For i, e and a the first resonance is
+within 110 Hz of his own voice and the second within 230 Hz; "u" is far off. Tension alone gives 86 to 215 Hz. No consonants,
+no nose. FMA names the parts of a body and has no sizes.
+
 **Singing voice conversion** (so-vits-svc, RVC) turns one recorded singer into another. It needs somebody who sings
 first, and here nobody does. What it has in common with this choir: a source with the exact pitch goes in
 before the mouth. The code is AGPL, and none of it is here.
