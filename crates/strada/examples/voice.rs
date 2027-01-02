@@ -1,7 +1,7 @@
 //! Sing what was said: `voice in.i16 rate out.i16 [seed [glad [awake [own]]]]`, one channel each, out at 24 kHz.
 //! With `same` in place of a seed it is only taken apart and put together.
 use strada::impromptu::Mood;
-use strada::voice::{Curve, RATE, Speech, at_rate};
+use strada::voice::{RATE, Speech, at_rate};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -20,12 +20,7 @@ fn main() {
         speech.say(&way, 1).iter().map(|v| (v * 32_767.0) as i16).collect()
     } else {
         let key = speech.key().unwrap_or(57.0);
-        let mut curve = Curve::of(
-            key,
-            speech.len() as f64 * 0.005,
-            number(0, 1.0) as u64,
-            Mood { glad: number(1, 0.3), awake: number(2, 0.4) },
-        );
+        let mut curve = speech.curve(number(0, 1.0) as u64, Mood { glad: number(1, 0.3), awake: number(2, 0.4) });
         curve.own = number(3, curve.own);
         println!("speaks around key {key:.1}, led over {:.1?}", curve.lands);
         speech.sing(&curve).sound

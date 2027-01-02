@@ -49,6 +49,9 @@ const tests = {
       .waitForFunction(() => sound.looks.at(-1).look[6] > 0.3, null, { timeout: 20000 })
       .catch(async () => assert.fail("the listener did not move: " + (await page.evaluate(() => sound.looks.at(-1).look.slice(6, 8).join()))));
     await page.mouse.up();
+    // on a slow machine the controls have gone by now; a hand that moves brings them back
+    await page.evaluate(() => document.body.classList.add("idle"));
+    await page.mouse.move(box.width * 0.5, box.height * 0.5);
     await page.click("#pause");
     await page.waitForFunction(() => sound.ctx.state === "suspended");
     await wait(200); // the last report may still be on its way

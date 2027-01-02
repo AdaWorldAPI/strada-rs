@@ -639,6 +639,18 @@ impl Speech {
         out
     }
 
+    /// A curve nobody drew for this voice. It runs from where the voice begins to where it ends, as
+    /// who comes home in a silence is not heard coming home.
+    pub fn curve(&self, seed: u64, mood: Mood) -> Curve {
+        let sounds = |p: &f64| *p > 0.0;
+        let from = self.pitch.iter().position(sounds).unwrap_or(0);
+        let to = self.pitch.iter().rposition(sounds).unwrap_or(self.len());
+        let mut curve = Curve::of(self.key().unwrap_or(57.0), (to - from) as f64 * LOOK, seed, mood);
+        let late = from as f64 * LOOK * curve.slow;
+        curve.lands.iter_mut().skip(1).for_each(|l| l.0 += late);
+        curve
+    }
+
     /// Lead the voice along the curve.
     pub fn sing(&self, curve: &Curve) -> Sung {
         if self.is_empty() {
@@ -669,8 +681,7 @@ impl Speech {
 /// `pcm` is one channel at any `rate`.
 pub fn sing(pcm: &[i16], rate: u32, seed: u64, mood: Mood) -> Sung {
     let speech = Speech::of(&at_rate(pcm, rate));
-    let curve = Curve::of(speech.key().unwrap_or(57.0), speech.len() as f64 * LOOK, seed, mood);
-    speech.sing(&curve)
+    speech.sing(&speech.curve(seed, mood))
 }
 
 /// One channel at [`RATE`], from any other rate.
@@ -813,6 +824,18 @@ mod tests {
         // and what it did by itself is heard only if it may be
         let own = s.sing(&Curve { own: 1.0, ..curve });
         assert!(own.sound != sung.sound && own.sound.len() == sung.sound.len());
+    }
+
+    #[test]
+    fn home_is_heard_however_long_the_silence() {
+        let mut pcm = vec![0i16; 12_000];
+        pcm.extend(spoken(RATE));
+        pcm.extend([0i16; 36_000]);
+        let s = Speech::of(&at_rate(&pcm, RATE));
+        let curve = s.curve(3, SAD);
+        let home = curve.lands.last().unwrap().0;
+        // the voice is there from 0.6 to 2.2 s
+        assert!(home < 2.2 * curve.slow - 0.5 && curve.lands[1].0 > 0.6 * curve.slow, "{:?}", curve.lands);
     }
 
     #[test]
