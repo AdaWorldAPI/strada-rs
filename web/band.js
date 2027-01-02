@@ -3,6 +3,22 @@
 // A second instance of the instrument, which makes no sound, keeps the notes for the eye.
 // It is told the same numbered actions as the one that plays, so both hold the same page.
 
+// what a guitarist can do for a note, in the order of `guitar::Way::ALL`
+const WAYS = [
+  ["As the piece wants", "every note has its own way"],
+  ["Pick", "struck with a pick"],
+  ["Hammer-on", "a fingertip comes down on the fret, no pick"],
+  ["Slide", "along the string, fret by fret"],
+  ["Bend", "pushed aside until it is a whole tone higher"],
+  ["Palm mute", "the edge of the hand lies on the bridge"],
+  ["Pinch", "the thumb brushes the string behind the pick: it squeals"],
+  ["Harmonic", "a finger rests on a node"],
+  ["Dive", "the bar lets the strings down"],
+  ["Tremolo", "to and fro as fast as the pick can"],
+  ["Scrape", "the pick's edge along the winding"],
+  ["Feedback", "close to the loudspeaker, until a higher tone takes over"],
+  ["Swell", "the volume knob opened after the pick"],
+];
 const PLAYERS = ["Strings", "Flute", "Piano", "Organ", "Harp", "Electric guitars", "Choir"];
 const STOP_NAMES = ["10⅔′ for a 32′", "16′", "8′", "4′", "2⅔′", "2′", "1⅗′", "Mixture", "Trumpet 8′", "Bombarde 32′", "Trombone 16′", "Clarion 4′", "Celeste", "Gallery organ", "Hummingbird 1′"];
 // everything but the celeste, which is for quiet places
@@ -81,19 +97,40 @@ class Band {
     this.refresh();
     $("concert").value = "-1";
   }
+  // a solo nobody wrote; the same number and daring are the same solo
+  solo(song = 1 + Math.floor(Math.random() * 1e6)) {
+    this.song = song;
+    this.act(DO.solo, song, number("daring") / 100);
+    this.cursor = [0, 0];
+    this.follow = true;
+    this.reasons = null;
+    this.refresh();
+    $("concert").value = "-2";
+  }
   write(key) {
     const [line, step] = this.cursor;
     this.act(DO.step, line, step, key);
   }
   build() {
-    $("concert").innerHTML = this.names.map((n, i) => `<option value="${i + 1}">${n}</option>`).join("") + `<option value="-1">The choir makes something up</option><option value="0">An empty page</option><option value="" hidden>Your file</option>`;
+    $("concert").innerHTML = this.names.map((n, i) => `<option value="${i + 1}">${n}</option>`).join("") + `<option value="-1">The choir makes something up</option><option value="-2">The guitars make up a solo</option><option value="0">An empty page</option><option value="" hidden>Your file</option>`;
     $("players").innerHTML = PLAYERS.map(
       (n, i) => `<div class="player"><label class="fader"><span>${n}</span> <input type="range" min="0" max="100" data-level="${i}"></label>
         <select data-part="${i}" aria-label="What the ${n.toLowerCase()} give of each note"><option value="0">whole notes</option><option value="1">only the beginning</option><option value="2">only what follows</option></select></div>`,
     ).join("");
     $("stops").innerHTML = STOP_NAMES.map((n, i) => `<button type="button" data-stop="${i}" aria-pressed="false">${n}</button>`).join("");
-    $("concert").onchange = () => $("concert").value && (+$("concert").value < 0 ? this.impromptu() : this.concert(+$("concert").value));
+    $("concert").onchange = () => $("concert").value && (+$("concert").value === -2 ? this.solo() : +$("concert").value < 0 ? this.impromptu() : this.concert(+$("concert").value));
     $("newSong").onclick = () => this.impromptu();
+    $("solo").onclick = () => this.solo();
+    $("daring").onchange = () => $("concert").value === "-2" && this.solo(this.song);
+    $("ways").innerHTML = WAYS.map(([name], i) => `<button type="button" data-way="${i - 1}" aria-pressed="${i === 0}">${name}</button>`).join("");
+    $("waySay").textContent = WAYS[0][1];
+    $("ways").onclick = (e) => {
+      const way = e.target.dataset.way;
+      if (way === undefined) return;
+      this.act(DO.way, +way);
+      for (const b of $("ways").children) b.setAttribute("aria-pressed", b === e.target);
+      $("waySay").textContent = WAYS[+way + 1][1];
+    };
     for (const id of ["glad", "awake"]) $(id).onchange = () => $("concert").value === "-1" && this.impromptu(this.song);
     $("players").addEventListener("input", (e) => {
       const i = e.target.dataset.level ?? e.target.dataset.part;
@@ -273,6 +310,7 @@ class Band {
     if (sings && this.show === "players") this.lips();
     const swings = ["Harp", "Electric guitars"].some((w) => this.state().levels[PLAYERS.indexOf(w)] > 0);
     show("swing", swings);
+    show("hands", this.state().levels[PLAYERS.indexOf("Electric guitars")] > 0);
     if (swings && this.show === "players") this.swing();
     if (this.stale && this.show === "tracker") this.draw();
     if (this.stale && this.show === "why") this.explain();

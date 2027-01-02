@@ -12,7 +12,8 @@
 //! can be joined into one that does not exist, as Yamaha's workstations did around 1990.
 
 use crate::bow::{Size, flowing_force};
-use crate::company::{Choir, Guitars, Harp, Mouth, Plane, Voice};
+use crate::company::{Choir, Harp, Mouth, Plane, Voice};
+use crate::guitar::{Guitars, Way};
 use crate::impromptu::Mood;
 use crate::insight::{self, Ear, Touch};
 use crate::motion::Rng;
@@ -377,6 +378,8 @@ struct Line {
     /// syllables of this note and that.
     soon: Option<f64>,
     word: [usize; 2],
+    /// What a guitarist does for it.
+    way: Way,
     loud: f64,
     turns: f64,
 }
@@ -553,6 +556,9 @@ pub struct Band {
     /// The string a sweep has come to.
     swept: usize,
     guitars: Guitars,
+    /// What the guitarists do for single notes, step, line and way, and what they do for all if they are told.
+    ways: Vec<(usize, usize, Way)>,
+    way: Option<Way>,
     choir: Choir,
     /// The mouth somebody makes for the choir; without it the music opens theirs.
     mouth: Option<Mouth>,
@@ -606,6 +612,8 @@ impl Band {
             harp: Harp::new(),
             swept: 0,
             guitars: Guitars::new(),
+            ways: Vec::new(),
+            way: None,
             choir: Choir::new(&mut Rng::new(seed ^ 0xC_401)),
             mouth: None,
             hall: Hall::new(),
@@ -654,6 +662,7 @@ impl Band {
         (self.place, self.step) = (0.0, None);
         self.lines.iter_mut().for_each(|l| l.open = false);
         self.piece = None;
+        self.ways.clear();
         self.think();
     }
 
@@ -735,6 +744,22 @@ impl Band {
             self.level(who, f64::from(u8::from(who == Player::Choir as usize)), 0);
         }
         self.room(0.75);
+    }
+
+    /// A solo nobody wrote, see [`crate::solo`].
+    pub fn solo(&mut self, seed: u64, daring: f64) {
+        let (score, ways) = crate::solo::compose(seed, daring);
+        self.stand(score);
+        self.ways = ways;
+        for who in 0..PLAYERS {
+            self.level(who, f64::from(u8::from(who == Player::Guitars as usize)), 0);
+        }
+        self.room(0.5);
+    }
+
+    /// Every note of the guitars is played this way from now on, or as the piece wants it.
+    pub fn way(&mut self, way: Option<Way>) {
+        self.way = way;
     }
 
     /// Go on from this step.
@@ -859,7 +884,17 @@ impl Band {
                 0 => l.open = false,
                 HOLD => {}
                 key if begins => {
-                    *l = Line { key: f64::from(key), open: true, age: 0.0, soon: None, word: [says(s), 0], ..*l }
+                    *l = Line {
+                        key: f64::from(key),
+                        open: true,
+                        age: 0.0,
+                        soon: None,
+                        word: [says(s), 0],
+                        way: self.way.unwrap_or_else(|| {
+                            self.ways.iter().rfind(|w| w.0 == s && w.1 == v).map_or(Way::Pick, |w| w.2)
+                        }),
+                        ..*l
+                    }
                 }
                 _ => {}
             }
@@ -1155,7 +1190,7 @@ impl Band {
             core::array::from_fn(|v| {
                 let (l, w) = (&self.lines[v], w as usize);
                 let share = [before[v][w], self.share[v][w]];
-                Voice { key: l.key, open: l.open, age: l.age, share, soon: l.soon, word: l.word }
+                Voice { key: l.key, open: l.open, age: l.age, share, soon: l.soon, word: l.word, way: l.way }
             })
         };
         let loud = level[Player::Harp as usize];

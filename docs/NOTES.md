@@ -809,6 +809,18 @@ Most of what is left is the string: friction, rosin and waves, where every sampl
   them decide" leaves one direction with all the energy, drawn with the energies as odds. That is a classical string
   and a die, nothing quantum. The life times, the distance in pitch and how much is heard of each are set by
   hand, not measured on an instrument. The harp costs 2.5 times what it did.
+- **What hands do to a guitar string.** `guitar.rs`, twelve ways: pick, hammer-on, slide, bend, palm mute, pinch,
+  harmonic, whammy bar, tremolo, scrape, feedback, swell. None is a sound of its own. A pick or a fingertip moves the
+  string at a place, so partials that stand still there get nothing; a finger that rests at a place takes
+  from all that move under it, which leaves a harmonic on a node and a dull thud near the bridge; the other hand sets the
+  length, at once, fret by fret, or smoothly. How strong, how long and where is set by hand, not measured.
+- **A solo nobody wrote.** `solo.rs`: first the places where each bar lands, from the last one back, then a way between
+  them, as daring as asked for. However wild a bar is, its last three notes walk to where the next begins.
+- **The shear on a guitar: no.** The rolling string of `docs/experiments/rolling-string`, tuned like a guitar and sent
+  through the same kind of amplifier, four takes each. Picked, the spectrum moves by 1.3 dB against 0.5 dB
+  between takes, and distortion does not enlarge it. Scraped or bowed the difference (4.8 to 6.6 dB) is hardly more
+  than that between takes (4.6 to 5.2). The bow was not well led there: one slip a period in at most 1 of 12 notes, so
+  for a bowed guitar this settles little.
 - **Something nobody wrote.** `impromptu::sing(seed, mood)` gives a piece of eight bars as sound (24 kHz, one
   channel, i16) and the lips of the first singer, `[ms, jaw, pursed, wide]`. It is composed from its end: a
   cadence, and before it only chords from which the next can be reached. Glad and awake choose mode, pace,

@@ -27,6 +27,19 @@ const SPLIT: usize = 4;
 /// Chords from which each step of the scale can be reached, the likeliest first.
 const BEFORE: [&[usize]; 7] = [&[4, 3, 6], &[5, 3, 0], &[5, 0], &[0, 5, 2], &[1, 3, 5, 0], &[4, 2, 0], &[3, 0]];
 
+/// A chord for every bar, as steps of the scale, found from the end to the beginning.
+pub(crate) fn way_home<const N: usize>(rng: &mut Rng) -> [usize; N] {
+    let mut chords = [0usize; N];
+    chords[N - 2] = 4;
+    for b in (1..N - 2).rev() {
+        let from = BEFORE[chords[b + 1]];
+        // the first is the likeliest, and nobody stays where they are
+        let pick = (rng.uniform().powf(1.4) * from.len() as f64) as usize;
+        chords[b] = from[pick.min(from.len() - 1)];
+    }
+    chords
+}
+
 /// A score from a number and a mood.
 pub fn compose(seed: u64, mood: Mood) -> Score {
     let mut rng = Rng::new(seed ^ 0x51_46);
@@ -37,15 +50,7 @@ pub fn compose(seed: u64, mood: Mood) -> Score {
     let scale = if minor { [0, 2, 3, 5, 7, 8, 10] } else { [0, 2, 4, 5, 7, 9, 11] };
     let home = 53 + (4.0 * awake) as i32 + (3.0 * rng.uniform()) as i32;
     let tone = |d: i32| home + 12 * d.div_euclid(7) + scale[d.rem_euclid(7) as usize];
-    // from the end to the beginning
-    let mut chords = [0usize; BARS];
-    chords[BARS - 2] = 4;
-    for b in (1..BARS - 2).rev() {
-        let from = BEFORE[chords[b + 1]];
-        // the first is the likeliest, and nobody stays where they are
-        let pick = (rng.uniform().powf(1.4) * from.len() as f64) as usize;
-        chords[b] = from[pick.min(from.len() - 1)];
-    }
+    let chords = way_home::<BARS>(&mut rng);
     let tones = |b: usize| -> [i32; 3] {
         core::array::from_fn(|k| {
             let t = tone((chords[b] + 2 * k) as i32).rem_euclid(12);

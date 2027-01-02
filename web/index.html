@@ -58,6 +58,8 @@ h1 { margin: 0; font-size: clamp(54px, 11vw, 150px); line-height: .9; letter-spa
 #bandBar .fader span { min-width: 4em; }
 .player select { min-height: 36px; padding: 4px 6px; font-size: 14px; }
 #lead .grow { flex: 1 1 220px; display: grid; gap: 4px; }
+.ways { display: flex; flex-wrap: wrap; gap: 6px; }
+.ways button { padding: 8px 10px; }
 #ball { width: 150px; height: 150px; touch-action: none; cursor: grab; }
 #lips { width: 150px; height: 110px; touch-action: none; cursor: grab; border: 1px solid var(--line, #333); border-radius: 6px; }
 #ribbon { width: 100%; height: 84px; cursor: pointer; }
@@ -220,6 +222,12 @@ option { background: var(--night); }
         <div class="grow"><button type="button" id="newSong" class="first">Sing something new</button>
           <label class="fader"><span>Sad to glad</span> <input type="range" id="glad" min="0" max="100" value="80"></label>
           <label class="fader"><span>Calm to awake</span> <input type="range" id="awake" min="0" max="100" value="50"></label></div>
+      </div>
+      <div id="hands" hidden>
+        <div class="row"><button type="button" id="solo" class="first">Play a new solo</button>
+          <label class="fader"><span>Calm to daring</span> <input type="range" id="daring" min="0" max="100" value="80"></label></div>
+        <strong>What the hands do</strong> <span id="waySay"></span>
+        <div class="ways" id="ways"></div>
       </div>
       <div class="row" id="swing" hidden>
         <canvas id="ball" tabindex="0" role="img" aria-label="How the strings are plucked. Drag up for against the board, down for along it, sideways to let one lag behind."></canvas>

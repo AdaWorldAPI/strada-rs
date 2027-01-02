@@ -2,7 +2,7 @@
 
 `ndarray.patch` applies to ndarray `b4e98a9` and gives the bowed string a second, rolling wave.
 With a speed of zero the output is the old one to the bit. It also adds a pickup at the bridge.
-`fractal.rs`, `swell.rs`, `learn.rs` (ten minutes) and `electric.rs` are examples for `crates/strada`; they need the patched ndarray:
+`fractal.rs`, `swell.rs`, `learn.rs` (ten minutes), `electric.rs` and `guitar.rs` are examples for `crates/strada`; they need the patched ndarray:
 
 ```toml
 [patch."https://github.com/AdaWorldAPI/ndarray"]
