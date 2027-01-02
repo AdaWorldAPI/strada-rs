@@ -31,7 +31,7 @@ const BEFORE: [&[usize]; 7] = [&[4, 3, 6], &[5, 3, 0], &[5, 0], &[0, 5, 2], &[1,
 pub(crate) fn way_home(rng: &mut Rng, bars: usize) -> Vec<usize> {
     let mut chords = vec![0usize; bars];
     chords[bars - 2] = 4;
-    for b in (1..bars - 2).rev() {
+    for b in (1..bars.saturating_sub(2)).rev() {
         let from = BEFORE[chords[b + 1]];
         // the first is the likeliest, and nobody stays where they are
         let pick = (rng.uniform().powf(1.4) * from.len() as f64) as usize;

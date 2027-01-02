@@ -1,10 +1,10 @@
 // Somebody says something, and it is sung. Nothing of it leaves the page or is kept.
 const sayMain = () => {
-  onmessage = ({ data: { binary, pcm, rate, song, glad, awake } }) => {
+  onmessage = ({ data: { binary, pcm, rate, song, glad, awake, hum } }) => {
     const w = new WebAssembly.Instance(new WebAssembly.Module(binary)).exports;
     const at = w.midi_room(pcm.byteLength);
     new Uint8Array(w.memory.buffer, at, pcm.byteLength).set(new Uint8Array(pcm.buffer));
-    const n = w.say(rate, song, glad, awake);
+    const n = w.say(rate, song, glad, awake, hum);
     const out = Float32Array.from(new Int16Array(w.memory.buffer, w.sung_at(), n), (v) => v / 32768);
     postMessage(out, [out.buffer]);
   };
@@ -82,7 +82,7 @@ class Say {
     const sung = await new Promise((done, no) => {
       this.worker.onmessage = (e) => done(e.data);
       this.worker.onerror = no;
-      this.worker.postMessage({ binary: this.sound.binary, pcm, rate: this.said.rate, song, glad: number("sayGlad") / 100, awake: number("sayAwake") / 100 });
+      this.worker.postMessage({ binary: this.sound.binary, pcm, rate: this.said.rate, song, glad: number("sayGlad") / 100, awake: number("sayAwake") / 100, hum: number("sayHum") / 50 });
     }).catch(() => null);
     if (!sung?.length) {
       this.hush(false);

@@ -8,6 +8,7 @@
 //! left in it. Every period is put back together as in WORLD (Morise et al. 2016): a pulse through the
 //! mouth, and breath through the same.
 
+use crate::company::{Choir, Voice};
 use crate::impromptu::{Mood, Sung, way_home};
 use crate::motion::Rng;
 use crate::mouths::{self, SOUNDS};
@@ -525,65 +526,171 @@ fn cheapest(all: &[Vec<(f64, f64)>], middle: Option<f64>) -> Vec<f64> {
     out
 }
 
-/// How a voice is led: one curve over all that is said. It does not know words, it only knows where
-/// it wants to be and when.
+/// How a voice is led: one curve over all that is said. It knows no words, but it has heard when the
+/// mouth opens, and it knows what the tones mean to each other.
 #[derive(Clone, Debug)]
 pub struct Curve {
-    /// Where it lands: seconds, and MIDI key.
+    /// Where it lands: seconds, and MIDI key. Keys are pure against the chord they stand in, so
+    /// a third is not that of a piano.
     pub lands: Vec<(f64, f64)>,
+    /// What is hummed from each of these places on, from the lowest up.
+    pub parts: Vec<[f64; PARTS]>,
     /// How much slower than spoken.
     pub slow: f64,
     /// How much of its own ups and downs the voice keeps, 0 to 1.
     pub own: f64,
+    /// How well it listens to itself: at 1 a tone that stands is in place after some 150 ms.
+    pub ear: f64,
+    /// How loud the humming is against the voice, 0 for none.
+    pub hum: f64,
+}
+
+/// A place in the harmony: the chord, as a step of the scale, in which scale, and above which home.
+#[derive(Clone, Copy)]
+struct Place {
+    chord: i32,
+    minor: bool,
+    home: i32,
+}
+
+impl Place {
+    /// The key of a step of the scale here. In minor the leading tone is raised where it leads.
+    fn key(self, step: i32) -> i32 {
+        let scale = if self.minor { [0, 2, 3, 5, 7, 8, 10] } else { [0, 2, 4, 5, 7, 9, 11] };
+        let s = step.rem_euclid(7);
+        self.home + 12 * step.div_euclid(7) + scale[s as usize] + i32::from(self.minor && self.chord == 4 && s == 6)
+    }
+
+    /// Semitones above the root.
+    fn above(self, key: i32) -> i32 {
+        (key - self.key(self.chord)).rem_euclid(12)
+    }
+
+    fn fits(self, key: i32) -> bool {
+        (0..3).any(|k| (self.key(self.chord + 2 * k) - key).rem_euclid(12) == 0)
+    }
+
+    /// The same key as the ear wants it above this root: thirds and fifths without beats.
+    fn pure(self, key: i32) -> f64 {
+        let cents = match self.above(key) {
+            3 => 15.6,
+            4 => -13.7,
+            7 => 2.0,
+            _ => 0.0,
+        };
+        f64::from(key) + cents / 100.0
+    }
+
+    /// Whether this tone wants up by a semitone: the third of the chord before home.
+    fn leads(self, key: i32) -> bool {
+        self.chord == 4 && self.above(key) == 4
+    }
+}
+
+/// Chords, and for every place a step of the scale for the voice. There are two places to a
+/// chord, and one for the last. On the first of them the voice is in the chord; on the second it may be
+/// beside it, if it then goes one step into the next.
+fn tones(rng: &mut Rng, chords: &[usize], minor: bool, home: i32, arch: impl Fn(usize) -> f64) -> Vec<(Place, i32)> {
+    let n = 2 * chords.len() - 1;
+    let place = |i: usize| Place { chord: chords[i / 2] as i32, minor, home };
+    let mut steps = vec![0i32; n];
+    for i in (0..n - 1).rev() {
+        let (here, next) = (place(i), steps[i + 1]);
+        let to = place(i + 1).key(next);
+        let want = arch(i) + 2.4 * (rng.uniform() - 0.5);
+        let bad = |d: &i32| {
+            let key = here.key(*d);
+            // who leads goes home, or waits for that
+            let stuck = here.leads(key) && to - key != 1 && to != key && i % 2 == 1;
+            (f64::from(*d) - want).abs()
+                + if *d == next { 1.3 } else { 0.0 }
+                + if stuck { 9.0 } else { 0.0 }
+                // home is reached on foot
+                + if i + 2 == n { 1.2 } else { 0.3 } * f64::from(((d - next).abs() - 1).max(0))
+        };
+        steps[i] = (next - 4..=next + 4)
+            .filter(|d| (-3..=7).contains(d))
+            .filter(|d| here.fits(here.key(*d)) || (i % 2 == 1 && (d - next).abs() == 1))
+            .min_by(|a, b| bad(a).total_cmp(&bad(b)))
+            .unwrap_or(next);
+    }
+    steps.iter().enumerate().map(|(i, d)| (place(i), place(i).key(*d))).collect()
+}
+
+/// Voices that hum.
+const PARTS: usize = 4;
+
+/// Four voices to hum under these tones. They move as little as they can, no two run along in fifths or
+/// octaves, somebody always says whether it is glad, and a tone that leads goes where it leads.
+fn below(tones: &[(Place, i32)]) -> Vec<[f64; PARTS]> {
+    let mut out: Vec<[i32; PARTS]> = Vec::with_capacity(tones.len());
+    for i in (0..tones.len()).step_by(2) {
+        let here = tones[i].0;
+        let was = out.last().copied();
+        let before = i.checked_sub(1).map(|b| tones[b].0);
+        let sings = &tones[i..(i + 2).min(tones.len())];
+        let bad = |now: &[i32; PARTS]| -> f64 {
+            let third = |k: i32| [3, 4].contains(&here.above(k));
+            let thirds = now.iter().filter(|k| third(**k)).count();
+            let fifths = now.iter().filter(|k| here.above(**k) > 5).count();
+            let mut bad = if thirds == 1 { 0.0 } else { 12.0 };
+            // the third before home is heard once in all
+            bad += if here.chord == 4 && third(sings[0].1) { 3.0 } else { 0.0 };
+            bad += if fifths == 0 { 2.0 } else { 0.0 };
+            // above the voice is the voice's own place
+            bad += sings.iter().map(|t| f64::from((now[3] + 1 - t.1).max(0)) * 0.5).sum::<f64>();
+            let Some(was) = was else {
+                return bad
+                    + now.iter().zip([43, 50, 55, 58]).map(|(k, w)| 0.4 * f64::from((k - w).abs())).sum::<f64>();
+            };
+            for k in 0..PARTS {
+                bad += f64::from((now[k] - was[k]).abs()) * if k == 0 { 0.4 } else { 1.0 };
+                let leads = k > 0 && before.is_some_and(|b| b.chord != here.chord && b.leads(was[k]));
+                bad += if leads && ![0, 1].contains(&(now[k] - was[k])) { 8.0 } else { 0.0 };
+                for l in 0..k {
+                    let (a, b) = ((was[k] - was[l]).rem_euclid(12), (now[k] - now[l]).rem_euclid(12));
+                    bad += if a == b && [0, 7].contains(&a) && now[k] != was[k] { 5.0 } else { 0.0 };
+                }
+            }
+            bad
+        };
+        let root = here.key(here.chord);
+        let bass = (36..=50).filter(|b| (b - root).rem_euclid(12) == 0);
+        let fits = |from: i32, to: i32| (from..=to).filter(move |k| here.fits(*k));
+        let now = bass
+            .flat_map(|b| fits(b + 5, 57).map(move |t| (b, t)))
+            .flat_map(|(b, t)| fits(t + 3, t + 12).map(move |a| (b, t, a)))
+            .flat_map(|(b, t, a)| fits(a + 3, (a + 12).min(67)).map(move |h| [b, t, a, h]))
+            .min_by(|a, b| bad(a).total_cmp(&bad(b)))
+            .unwrap_or([root - 12, root - 5, root, root + 4]);
+        out.extend(sings.iter().map(|_| now));
+    }
+    // before home the one who leads comes late: a tone of home is held over, and only then gives way
+    if let Some(i) = tones.len().checked_sub(3) {
+        let here = tones[i].0;
+        let who = (1..PARTS).find(|k| here.leads(out[i][*k]));
+        let near = |key: i32| [0, 1, 11].contains(&(key - here.home).rem_euclid(12));
+        if let Some(k) = who.filter(|_| here.chord == 4 && !near(tones[i].1)) {
+            out[i][k] += 1;
+        }
+    }
+    out.iter().zip(tones).map(|(keys, t)| keys.map(|k| t.0.pure(k))).collect()
 }
 
 impl Curve {
-    /// A curve nobody drew, for a voice that speaks around `key` for `seconds`. It is found from its
-    /// end: home, and before that only chords from which the next can be reached.
-    pub fn of(key: f64, seconds: f64, seed: u64, mood: Mood) -> Self {
-        let mut rng = Rng::new(seed ^ 0x50_46);
-        (0..8).for_each(|_| _ = rng.uniform());
-        let (glad, awake) = (mood.glad.clamp(0.0, 1.0), mood.awake.clamp(0.0, 1.0));
-        let scale = if glad < 0.45 { [0, 2, 3, 5, 7, 8, 10] } else { [0, 2, 4, 5, 7, 9, 11] };
-        let slow = 2.2 - 0.5 * awake;
-        let long = seconds * slow;
-        // some three quarters of a second from one place to the next, two to a chord
-        let n = ((long / (0.85 - 0.25 * awake)).round() as usize).max(4);
-        let chords = way_home(&mut rng, n.div_ceil(2).max(3));
-        let home = (key + 1.0 + 2.0 * awake).round();
-        let tone = |d: i32| home + f64::from(12 * d.div_euclid(7) + scale[d.rem_euclid(7) as usize]);
-        // up, and down again before the end
-        let arch = |i: usize| (2.5 + 2.5 * awake) * (PI * (i as f64 / (n - 1) as f64).powf(1.2)).sin();
-        let mut steps = vec![0i32; n];
-        for i in (0..n - 1).rev() {
-            let chord = chords[i / 2] as i32;
-            let next = steps[i + 1];
-            let want = arch(i) + 2.4 * (rng.uniform() - 0.5);
-            let bad = |d: &i32| (f64::from(*d) - want).abs() + if *d == next { 1.3 } else { 0.0 };
-            steps[i] = (next - 3..=next + 3)
-                .filter(|d| (-3..=7).contains(d))
-                .filter(|d| i % 2 == 1 || [0, 2, 4].contains(&(d - chord).rem_euclid(7)))
-                .min_by(|a, b| bad(a).total_cmp(&bad(b)))
-                .unwrap_or(next);
-        }
-        // the last one stands twice as long
-        let each = long / (n + 1) as f64;
-        let lands = steps.iter().enumerate().map(|(i, d)| (i as f64 * each, tone(*d))).collect();
-        Curve { lands, slow, own: 0.25 }
-    }
-
     /// The key at every look, `looks` of them: it rests where it lands and swings from there to the next.
     fn keys(&self, looks: usize) -> Vec<f64> {
         let mut keys = Vec::with_capacity(looks);
         let mut at = 0;
         for i in 0..looks {
-            let t = i as f64 * LOOK;
+            // the way there lies in the consonant, and the vowel opens on the tone
+            let t = i as f64 * LOOK + 0.03;
             while self.lands.get(at + 1).is_some_and(|l| l.0 <= t) {
                 at += 1;
             }
             keys.push(self.lands.get(at).map_or(0.0, |l| l.1));
         }
-        smooth(&mut keys, 7.0);
+        smooth(&mut keys, 9.0);
         keys
     }
 }
@@ -639,49 +746,245 @@ impl Speech {
         out
     }
 
-    /// A curve nobody drew for this voice. It runs from where the voice begins to where it ends, as
-    /// who comes home in a silence is not heard coming home.
+    /// Where the mouth opens and a vowel begins, in looks.
+    fn opens(&self) -> Vec<usize> {
+        /// Looks over which it gets louder, and by how many dB.
+        const OVER: usize = 12;
+        const BY: f64 = 4.0;
+        let l = self.loud();
+        let rise =
+            |i: usize| if i >= OVER / 2 && i + OVER / 2 < l.len() { l[i + OVER / 2] - l[i - OVER / 2] } else { 0.0 };
+        (0..l.len())
+            .filter(|i| {
+                let r = rise(*i);
+                let near = i.saturating_sub(OVER)..(i + OVER).min(l.len());
+                r > BY
+                    && near.clone().all(|k| rise(k) < r || (rise(k) == r && k >= *i))
+                    && self.pitch[(i + OVER / 2).min(l.len() - 1)] > 0.0
+                    && l[(i + OVER).min(l.len() - 1)] > -24.0
+            })
+            .collect()
+    }
+
+    /// A curve nobody drew for this voice, found from its end. The pulse is even, but each tone waits
+    /// for the mouth to open or comes a little early with it, and the chords go with the voice. It runs from
+    /// where the voice begins to where it ends, as who comes home in a silence is not heard coming home.
     pub fn curve(&self, seed: u64, mood: Mood) -> Curve {
+        let mut rng = Rng::new(seed ^ 0x50_46);
+        (0..8).for_each(|_| _ = rng.uniform());
+        let (glad, awake) = (mood.glad.clamp(0.0, 1.0), mood.awake.clamp(0.0, 1.0));
+        let slow = 2.2 - 0.5 * awake;
         let sounds = |p: &f64| *p > 0.0;
-        let from = self.pitch.iter().position(sounds).unwrap_or(0);
-        let to = self.pitch.iter().rposition(sounds).unwrap_or(self.len());
-        let mut curve = Curve::of(self.key().unwrap_or(57.0), (to - from) as f64 * LOOK, seed, mood);
-        let late = from as f64 * LOOK * curve.slow;
-        curve.lands.iter_mut().skip(1).for_each(|l| l.0 += late);
-        curve
+        let time = |look: usize| look as f64 * LOOK * slow;
+        let from = time(self.pitch.iter().position(sounds).unwrap_or(0));
+        let to = time(self.pitch.iter().rposition(sounds).unwrap_or(self.len()));
+        // some three quarters of a second from one place to the next, two places to a chord, and the last
+        // one stands twice as long
+        let pulse = 0.85 - 0.25 * awake;
+        // who says but a word is at home at once
+        let bars = (((to - from) / pulse - 2.0) / 2.0).round().max(0.0) as usize + 1;
+        let n = 2 * bars - 1;
+        let loud = self.loud();
+        let opens: Vec<f64> = self.opens().into_iter().map(time).collect();
+        let mut at = vec![from; n];
+        let mut end = to;
+        for i in (1..n).rev() {
+            let left = (end - from) / if i + 1 == n { i as f64 + 2.0 } else { i as f64 + 1.0 };
+            let want = end - left * if i + 1 == n { 2.0 } else { 1.0 };
+            let far = |t: &f64| (t - want).abs();
+            at[i] = (opens.iter().copied())
+                .filter(|t| far(t) < 0.42 * left && *t > from + 0.3 * left)
+                .min_by(|a, b| far(a).total_cmp(&far(b)))
+                // where no mouth opens, there where the voice is weakest
+                .or_else(|| {
+                    let look = |t: f64| ((t / (LOOK * slow)) as usize).min(loud.len() - 1);
+                    let (a, b) = (look(want - 0.2 * left), look(want + 0.2 * left));
+                    (a..=b).min_by(|a, b| loud[*a].total_cmp(&loud[*b])).map(|i| time(i) + 0.03)
+                })
+                .unwrap_or(want);
+            end = at[i];
+        }
+        let home = (self.key().unwrap_or(57.0) + 1.0 + 2.0 * awake).round() as i32;
+        let chords = if bars > 1 { way_home(&mut rng, bars) } else { vec![0] };
+        // up, and down again before the end
+        let arch = |i: usize| (2.5 + 2.5 * awake) * (PI * (i as f64 / (n - 1).max(1) as f64).powf(1.2)).sin();
+        let tones = tones(&mut rng, &chords, glad < 0.45, home, arch);
+        let lands = at.into_iter().zip(&tones).map(|(at, (place, key))| (at, place.pure(*key))).collect();
+        Curve { lands, parts: below(&tones), slow, own: 0.25, ear: 1.0, hum: 0.0 }
     }
 
     /// Lead the voice along the curve.
     pub fn sing(&self, curve: &Curve) -> Sung {
-        if self.is_empty() {
+        if self.is_empty() || curve.lands.is_empty() {
             return Sung { rate: RATE, sound: Vec::new(), lips: vec![[0.0; 4]] };
         }
         let looks = (self.len() as f64 * curve.slow) as usize;
-        let keys = curve.keys(looks);
+        let keys = curve.keys(looks + 1);
         let own = self.sways();
-        let way: Vec<(f64, f64)> = (keys.iter().enumerate())
-            .map(|(i, key)| {
-                let place = (i as f64 / curve.slow).min((self.len() - 1) as f64);
-                let near = place as usize;
-                if self.pitch[near] == 0.0 {
-                    return (place, 0.0);
-                }
-                let sway = 0.2 * (TAU * 5.3 * i as f64 * LOOK).sin() + curve.own * own[near];
-                (place, 440.0 * 2f64.powf((key - 69.0 + sway) / 12.0))
-            })
-            .collect();
-        let x = self.say(&way, 1);
-        let top = x.iter().fold(1e-9f64, |m, v| m.max(v.abs()));
-        let sound = x.iter().take(way.len() * HOP).map(|v| (v / top * 0.8 * 32_767.0) as i16).collect();
+        let (mut beam, mut ear) = (Beam::new(1), Ear::default());
+        let mut sound = vec![0.0; looks * HOP];
+        let (mut way, mut land, mut turn) = (Vec::with_capacity(looks), 0, 0.0f64);
+        // what it meant to sing while that was sounding which it hears now
+        let mut meant = [keys[0]; Ear::LATE];
+        for (i, out) in sound.as_chunks_mut::<HOP>().0.iter_mut().enumerate() {
+            let t = i as f64 * LOOK;
+            while curve.lands.get(land + 1).is_some_and(|l| l.0 <= t) {
+                land += 1;
+                ear.begins();
+            }
+            // a tone that stands begins to sway, a short one does not
+            let stood = t - curve.lands[land].0;
+            let swell = ((stood - 0.25) / 0.45).clamp(0.0, 1.0);
+            turn += LOOK * 5.3;
+            let sway = 0.25 * swell * (TAU * turn).sin();
+            let place = (i as f64 / curve.slow).min((self.len() - 1) as f64);
+            let near = place as usize;
+            let hz = if self.pitch[near] == 0.0 {
+                0.0
+            } else {
+                let key = keys[i] + sway + curve.own * own[near] + ear.mends;
+                440.0 * 2f64.powf((key - 69.0) / 12.0)
+            };
+            way.push((place, hz));
+            let step = 1.0 / curve.slow;
+            beam.render(self, |look| (place + (look - i as f64) * step, hz), out);
+            // what it hears goes into what it does next
+            let then = meant[0];
+            meant.rotate_left(1);
+            meant[Ear::LATE - 1] = keys[i] + sway;
+            if let Some(key) = ear.hear(out, if hz > 0.0 { then } else { 0.0 }) {
+                // on the way to a tone it may scoop, and only then it has to be right
+                let care = curve.ear * ((stood - 0.03) / 0.10).clamp(0.0, 1.0);
+                ear.mends = (ear.mends - care * (LOOK / 0.07) * (key - then)).clamp(-1.5, 1.5);
+            }
+        }
+        if curve.hum > 0.0 {
+            hum(curve, &mut sound);
+        }
+        let top = sound.iter().fold(1e-9f64, |m, v| m.max(v.abs()));
+        let sound = sound.iter().map(|v| (v / top * 0.8 * 32_767.0) as i16).collect();
         Sung { rate: RATE, sound, lips: self.lips(&way) }
     }
+}
+
+/// An ear for one voice: it hears how high the last 40 ms were.
+struct Ear {
+    past: [f64; Ear::LONG],
+    /// What the voice has to add to be where it wants to be, in semitones.
+    mends: f64,
+}
+
+impl Default for Ear {
+    fn default() -> Self {
+        Ear { past: [0.0; Ear::LONG], mends: 0.0 }
+    }
+}
+
+impl Ear {
+    const LONG: usize = 8 * HOP;
+    /// Looks from what it sings to where its ear hears it: half of what it listens to.
+    const LATE: usize = 4;
+
+    /// Another tone begins, and what was right for the last one is only half right for this.
+    fn begins(&mut self) {
+        self.mends *= 0.5;
+    }
+
+    /// The key that sounds, if one does, near the one that is meant.
+    fn hear(&mut self, new: &[f64; HOP], meant: f64) -> Option<f64> {
+        self.past.copy_within(HOP.., 0);
+        self.past[Self::LONG - HOP..].copy_from_slice(new);
+        if meant <= 0.0 {
+            return None;
+        }
+        let period = f64::from(RATE) / (440.0 * 2f64.powf((meant - 69.0) / 12.0));
+        let (short, long) = ((period * 0.86) as usize - 1, (period * 1.16) as usize + 2);
+        let fit = |lag: usize| {
+            let (a, b) = (&self.past[..Self::LONG - lag], &self.past[lag..]);
+            let (mut ab, mut aa, mut bb) = (0.0, 1e-9, 1e-9);
+            for (x, y) in a.iter().zip(b) {
+                (ab, aa, bb) = (ab + x * y, aa + x * x, bb + y * y);
+            }
+            ab / (aa * bb).sqrt()
+        };
+        let fits: Vec<f64> = (short..long.min(Self::LONG / 2)).map(fit).collect();
+        let at = (1..fits.len().checked_sub(1)?).max_by(|a, b| fits[*a].total_cmp(&fits[*b]))?;
+        let (a, b, c) = (fits[at - 1], fits[at], fits[at + 1]);
+        if b < 0.75 || b < a || b < c {
+            return None;
+        }
+        let lag = (short + at) as f64 + 0.5 * (a - c) / (a - 2.0 * b + c).min(-1e-12);
+        Some(69.0 + 12.0 * (f64::from(RATE) / lag / 440.0).log2())
+    }
+}
+
+/// Hum below a voice. The choir hears how loud it is and stays under it, breathes in before the voice
+/// begins, if there is time, and lets the last chord go after it.
+fn hum(curve: &Curve, sound: &mut Vec<f64>) {
+    const AFTER: f64 = 1.1;
+    let loud = |x: &[f64]| (x.iter().map(|v| v * v).sum::<f64>() / x.len().max(1) as f64).sqrt();
+    // as loud as the voice is where it sounds
+    let whole = loud(sound);
+    let mut blocks: Vec<f64> =
+        sound.as_chunks::<HOP>().0.iter().map(|b| loud(b)).filter(|l| *l > 0.3 * whole).collect();
+    blocks.sort_by(f64::total_cmp);
+    let voice = blocks.get(blocks.len() / 2).copied().unwrap_or(0.0);
+    let (first, last) = (curve.lands[0].0, curve.lands[curve.lands.len() - 1].0);
+    // the voice is over where nothing of it is left
+    let over = sound.iter().rposition(|v| v.abs() > 0.1 * voice).map_or(last, |i| i as f64 / f64::from(RATE)).max(last);
+    let end = over + AFTER;
+    sound.resize(((end + 0.1) * f64::from(RATE)) as usize / HOP * HOP, 0.0);
+    let mut rng = Rng::new(7);
+    let mut choir = Choir::new(&mut rng);
+    let mut under = Vec::with_capacity(sound.len());
+    let (mut past, mut land, mut age) = ([0.0f64; 7], 0, [0.0f64; PARTS]);
+    const SOFT: [f64; 7] = [-0.032, 0.0, 0.282, 0.5, 0.282, 0.0, -0.032];
+    for ms in 0..sound.len() / (crate::FRAME / 2) {
+        let t = ms as f64 / 1000.0;
+        // everybody moves with the voice; what stays the same is not begun again
+        if curve.lands.get(land + 1).is_some_and(|l| l.0 <= t) {
+            for (k, age) in age.iter_mut().enumerate() {
+                if (curve.parts[land + 1][k] - curve.parts[land][k]).abs() > 0.5 {
+                    *age = 0.0;
+                }
+            }
+            land += 1;
+        }
+        let open = t >= first - 0.35 && t < over + 0.35;
+        let voices: [Voice; PARTS] = core::array::from_fn(|k| Voice {
+            key: curve.parts[land][PARTS - 1 - k],
+            open,
+            age: age[PARTS - 1 - k],
+            share: [1.0; 2],
+            ..Voice::default()
+        });
+        age.iter_mut().filter(|_| open).for_each(|a| *a += 1.0);
+        let mut block = [[0.0f32; crate::FRAME]; 2];
+        choir.sing(&voices, None, 0.0, [1.0; 2], &mut block);
+        let rise = ((t - first + 0.35) / 0.9).clamp(0.0, 1.0) * ((end - t) / AFTER).clamp(0.0, 1.0);
+        for i in 0..crate::FRAME {
+            past.rotate_left(1);
+            past[6] = f64::from(block[0][i] + block[1][i]);
+            if i % 2 == 1 {
+                under.push(rise * past.iter().zip(SOFT).map(|(x, g)| x * g).sum::<f64>());
+            }
+        }
+    }
+    let gain = 0.25 * curve.hum * voice / loud(&under).max(1e-9);
+    sound.iter_mut().zip(&under).for_each(|(s, u)| *s += gain * u);
 }
 
 /// Sing what was said, on a melody nobody wrote. The same words, number and mood are the same song.
 /// `pcm` is one channel at any `rate`.
 pub fn sing(pcm: &[i16], rate: u32, seed: u64, mood: Mood) -> Sung {
+    sing_hummed(pcm, rate, seed, mood, 0.0)
+}
+
+/// The same with four voices that hum below it: 1 is softly under the voice, 0 is none. The song is
+/// then about a second longer, as the last chord is let go after the voice.
+pub fn sing_hummed(pcm: &[i16], rate: u32, seed: u64, mood: Mood, hum: f64) -> Sung {
     let speech = Speech::of(&at_rate(pcm, rate));
-    speech.sing(&speech.curve(seed, mood))
+    speech.sing(&Curve { hum: hum.clamp(0.0, 4.0), ..speech.curve(seed, mood) })
 }
 
 /// One channel at [`RATE`], from any other rate.
@@ -803,7 +1106,14 @@ mod tests {
     #[test]
     fn the_curve_leads_and_the_mouth_goes_on() {
         let s = Speech::of(&at_rate(&spoken(RATE), RATE));
-        let curve = Curve { lands: vec![(0.0, 57.0), (1.8, 64.0)], slow: 2.0, own: 0.0 };
+        let curve = Curve {
+            lands: vec![(0.0, 57.0), (1.8, 64.0)],
+            parts: vec![[45.0, 52.0, 57.0, 61.0]; 2],
+            slow: 2.0,
+            own: 0.0,
+            ear: 1.0,
+            hum: 0.0,
+        };
         let sung = s.sing(&curve);
         let x: Vec<f64> = sung.sound.iter().map(|v| f64::from(*v)).collect();
         assert!(x.len().abs_diff(3 * 24_000 + 14_400) < 2 * HOP * 2, "{}", x.len());
@@ -839,22 +1149,87 @@ mod tests {
     }
 
     #[test]
-    fn every_curve_comes_home() {
+    fn every_tension_is_resolved() {
         let mut seen = std::collections::HashSet::new();
-        for seed in 0..60 {
-            for (glad, third) in [(0.9, 4.0), (0.1, 3.0)] {
-                let c = Curve::of(55.0, 4.0, seed, Mood { glad, awake: 0.5 });
-                let keys: Vec<f64> = c.lands.iter().map(|l| l.1).collect();
-                let home = 57.0;
-                assert_eq!(keys.last(), Some(&home));
-                assert!(c.lands.is_sorted_by(|a, b| a.0 < b.0) && c.lands.last().unwrap().0 < 4.0 * c.slow - 0.8);
-                assert!(keys.windows(2).all(|w| (w[1] - w[0]).abs() <= 7.0), "{seed} {keys:?}");
-                // the other third is never heard
-                assert!(keys.iter().all(|k| (k - home).rem_euclid(12.0) != 7.0 - third), "{seed} {keys:?}");
-                seen.insert(keys.iter().map(|k| *k as i32).collect::<Vec<_>>());
+        let mut held = 0;
+        for seed in 0..120 {
+            for (minor, bars) in [(false, 2), (true, 3), (false, 5), (true, 8)] {
+                let mut rng = Rng::new(seed);
+                (0..8).for_each(|_| _ = rng.uniform());
+                let chords = way_home(&mut rng, bars);
+                let t = tones(&mut rng, &chords, minor, 57, |i| (i as f64 * 0.7).sin() * 4.0);
+                let parts = below(&t);
+                let what =
+                    format!("{seed} {minor} {chords:?} {:?} {parts:.1?}", t.iter().map(|t| t.1).collect::<Vec<_>>());
+                assert!(t.len() == 2 * bars - 1 && parts.len() == t.len());
+                let (last, first) = (t[t.len() - 1], parts.last().unwrap());
+                assert!(last.1 == 57 && last.0.chord == 0, "{what}");
+                for (i, (here, key)) in t.iter().enumerate() {
+                    // a tone that is not in its chord goes one step, and into a chord it is in
+                    if !here.fits(*key) {
+                        let next = t[i + 1];
+                        assert!(i % 2 == 1 && next.0.fits(next.1) && (next.1 - key).abs() <= 2, "{i} {what}");
+                    }
+                    let keys = parts[i].map(|k| k.round() as i32);
+                    assert!(keys.is_sorted() && (36..=50).contains(&keys[0]) && keys[3] <= 68, "{i} {what}");
+                    // what is held over is in its place one later, a semitone down
+                    if !keys.iter().all(|k| here.fits(*k)) {
+                        let then = parts[i + 1].map(|k| k.round() as i32);
+                        let moved: Vec<i32> = (0..PARTS).map(|k| then[k] - keys[k]).filter(|d| *d != 0).collect();
+                        assert!(i + 3 == t.len() && moved == [-1], "{i} {what}");
+                        held += 1;
+                    }
+                    // nobody rubs against the voice where it stands
+                    if i % 2 == 0 {
+                        assert!(keys.iter().all(|k| ![1, 11].contains(&(k - key).rem_euclid(12))), "{i} {what}");
+                    }
+                }
+                // and the end says what it was
+                let third = if minor { 3.156 } else { 3.863 };
+                assert!(first.iter().any(|k| ((k - 57.0).rem_euclid(12.0) - third).abs() < 0.01), "{what}");
+                seen.insert(what);
             }
         }
-        assert!(seen.len() > 110, "{}", seen.len());
+        assert!(seen.len() > 400 && held > 200, "{} {held}", seen.len());
+    }
+
+    #[test]
+    fn a_tone_waits_for_the_mouth_and_the_ear_mends_it() {
+        let s = Speech::of(&at_rate(&spoken(RATE), RATE));
+        // the mouth opens at 0.1 and at 0.98 s
+        let opens: Vec<f64> = s.opens().iter().map(|i| *i as f64 * LOOK).collect();
+        assert!(opens.len() == 2 && (opens[0] - 0.13).abs() < 0.05 && (opens[1] - 1.0).abs() < 0.05, "{opens:?}");
+        for seed in 0..20 {
+            let c = s.curve(seed, SAD);
+            assert!(c.lands.iter().any(|l| (l.0 / c.slow - opens[1]).abs() < 0.02), "{:?}", c.lands);
+        }
+        // somebody who wanders by himself: with an ear he is nearer to the tone
+        let off = |ear: f64| {
+            let parts = vec![[45.0; PARTS]; 2];
+            let sung =
+                s.sing(&Curve { lands: vec![(0.0, 57.0), (1.96, 57.0)], parts, slow: 2.0, own: 1.0, ear, hum: 0.0 });
+            let again = Speech::of(&sung.sound.iter().map(|v| f64::from(*v) / 32_768.0).collect::<Vec<_>>());
+            let all: Vec<f64> = (70..320).chain(440..660).map(|i| again.pitch[i]).filter(|p| *p > 0.0).collect();
+            all.iter().map(|p| cents(*p, 220.0).powi(2)).sum::<f64>().sqrt() / (all.len() as f64).sqrt()
+        };
+        let (deaf, hears) = (off(0.0), off(1.0));
+        assert!(hears < 0.75 * deaf, "{deaf} {hears}");
+    }
+
+    #[test]
+    fn the_humming_stays_below_and_ends_after_the_voice() {
+        let pcm = spoken(RATE);
+        let (alone, hummed) = (sing(&pcm, RATE, 3, SAD), sing_hummed(&pcm, RATE, 3, SAD, 1.0));
+        assert_eq!(alone.sound, sing_hummed(&pcm, RATE, 3, SAD, 0.0).sound);
+        let more = (hummed.sound.len() as f64 - alone.sound.len() as f64) / f64::from(RATE);
+        assert!((0.3..1.4).contains(&more), "{more}");
+        let loud = |x: &[i16]| (x.iter().map(|v| f64::from(*v).powi(2)).sum::<f64>() / x.len() as f64).sqrt();
+        // when the voice is over the chord is still there, softly, and then it is not
+        let end = (1.7 * 2.0 * f64::from(RATE)) as usize;
+        let after = loud(&hummed.sound[end + 6_000..end + 10_000]) / loud(&hummed.sound[30_000..36_000]);
+        assert!((0.03..0.5).contains(&after), "{after}");
+        assert!(loud(&hummed.sound[hummed.sound.len() - 500..]) < 60.0);
+        assert!(hummed.lips == alone.lips);
     }
 
     #[test]

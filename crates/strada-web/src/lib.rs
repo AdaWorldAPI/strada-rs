@@ -146,14 +146,14 @@ pub extern "C" fn midi_room(n: usize) -> usize {
     FILE.with_borrow(|f| f.as_ptr() as usize)
 }
 
-/// Sing the speech in the file: one channel of 16 bits at `rate`. Returns how many samples there
+/// Sing the speech in the file: one channel of 16 bits at `rate`, with others humming as loud as `hum`. Returns how many samples there
 /// are at [`strada::voice::RATE`]; they are at [`sung_at`].
 #[unsafe(no_mangle)]
-pub extern "C" fn say(rate: u32, seed: u32, glad: f64, awake: f64) -> usize {
+pub extern "C" fn say(rate: u32, seed: u32, glad: f64, awake: f64, hum: f64) -> usize {
     let bytes = FILE.take();
     let pcm: Vec<i16> = bytes.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b)).collect();
     let mood = strada::impromptu::Mood { glad, awake };
-    SUNG.replace(strada::voice::sing(&pcm, rate, u64::from(seed), mood).sound);
+    SUNG.replace(strada::voice::sing_hummed(&pcm, rate, u64::from(seed), mood, hum).sound);
     SUNG.with_borrow(Vec::len)
 }
 
