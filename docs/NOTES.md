@@ -769,10 +769,19 @@ What else was considered for this loop, where each sample needs the one before:
 | Codec9 (8 bits and a sign) | the same | its sign of "never touched" for what was not learnt |
 | helix, bgz17 | compare places, do not step a resonance | nearest state, key or figure among many |
 | ONNX, TFLite kernels | are for whole layers known in advance, not for a loop | if a block of samples is computed at once |
-| power sums | the repositories' are exact statistics of groups | the sum of cᵢ·zᵢⁿ over all resonances is the answer of the body |
+| power sums | the repositories' are exact statistics of groups | Σ cᵢ·zᵢⁿ over all resonances is the answer of the body: in use, see below |
 | lance-graph-nsl | picks neighbours in graphs for training | nowhere here |
 
-That last but one is the next step worth trying. What reaches the bridge left the bow at least 16 samples
-earlier, so the body could take 16 at a time, as one product of a fixed matrix with its state. By
-counting multiplications that is about half again. It is a count and not a measurement.
+**The body in blocks.** In ndarray since `c7c92d9` the body takes 32 samples at once. Left alone, a resonance
+answers with cᵢ·zᵢⁿ, so a block of answers is one product of a fixed matrix with what the resonances hold, and
+12 rows are enough because none is above 7 kHz. What the bridge feels of pushes within the block is added
+exactly, so this has nothing to do with how long a wave is on its way, as was thought here before. Against
+samples in F64 the bridge is off by 113 dB less than the sound, the ears by 74.
+
+| times real time | F32 body | in blocks |
+|---|---|---|
+| last act of the circle | 2.38, 2.31 | 3.32, 3.22 |
+| three bowed strings | 5.99, 6.07 | 8.01, 8.29 |
+
+Most of what is left is the string: friction, rosin and waves, where every sample needs the one before.
 
