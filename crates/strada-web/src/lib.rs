@@ -146,7 +146,8 @@ pub extern "C" fn midi_room(n: usize) -> usize {
     FILE.with_borrow(|f| f.as_ptr() as usize)
 }
 
-/// Sing the speech in the file: one channel of 16 bits at `rate`, with others humming as loud as `hum`. The next
+/// Sing the speech in the file: one channel of 16 bits at `rate`, with others humming as loud as `hum`, by who
+/// longs to be home as much as `longs`, 0 to 1. The next
 /// five are what she feels and the five after them what is there, each -7 to 7 or -8 for not known, in the
 /// order of [`strada::resonance::AXES`]. Returns how many samples there are at [`strada::voice::RATE`]; they are
 /// at [`sung_at`]; its chords and what is heard in its three parts are [`said`] bytes at [`reasons_at`].
@@ -156,6 +157,7 @@ pub extern "C" fn say(
     rate: u32,
     seed: u32,
     hum: f64,
+    longs: f64,
     a: i32,
     b: i32,
     c: i32,
@@ -173,12 +175,28 @@ pub extern "C" fn say(
     let pcm: Vec<i16> = bytes.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b)).collect();
     let speech = Speech::of(&at_rate(&pcm, rate));
     let felt = Resonance64::new([f, g, h, i, j].map(|v| v as i8), [a, b, c, d, e].map(|v| v as i8), NOBODY);
-    let curve = Curve { hum: hum.clamp(0.0, 4.0), ..speech.felt(u64::from(seed), felt) };
+    let curve = Curve { hum: hum.clamp(0.0, 4.0), ..speech.longing(u64::from(seed), felt, longs) };
     let chords: Vec<&str> = curve.chords().iter().map(|c| c.name).collect();
     let read = Side::ALL.map(|s| curve.read().side(s).map(|v| v.to_string()).join(" "));
     TOLD.replace(format!("{}\n{}", chords.join(" "), read.join("\n")));
     SUNG.replace(speech.sing(&curve).sound);
     SUNG.with_borrow(Vec::len)
+}
+
+/// Hear the music in the file: one channel of 16 bits at `rate`. What is heard is text at [`reasons_at`]: its chords,
+/// its home, the five axes of all of it, and whether it was one line alone. Returns how many bytes.
+#[unsafe(no_mangle)]
+pub extern "C" fn listen(rate: u32) -> usize {
+    use strada::hearing::{ALONE, hear};
+    const NAMES: [&str; 12] = ["C", "D♭", "D", "E♭", "E", "F", "G♭", "G", "A♭", "A", "B♭", "B"];
+    let bytes = FILE.take();
+    let pcm: Vec<i16> = bytes.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b)).collect();
+    let h = hear(&pcm, rate);
+    let chords: Vec<&str> = h.path().iter().map(|c| c.0.name).collect();
+    let whole = h.says().whole().map(|v| v.to_string()).join(" ");
+    let alone = u8::from(h.chordal < ALONE);
+    TOLD.replace(format!("{}\n{}\n{whole}\n{alone}", chords.join(" "), h.home().map_or("", |k| NAMES[k])));
+    TOLD.with_borrow(String::len)
 }
 
 /// Bytes there are to say about what [`say`] has sung.
