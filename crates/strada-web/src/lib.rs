@@ -146,15 +146,51 @@ pub extern "C" fn midi_room(n: usize) -> usize {
     FILE.with_borrow(|f| f.as_ptr() as usize)
 }
 
-/// Sing the speech in the file: one channel of 16 bits at `rate`, with others humming as loud as `hum`. Returns how many samples there
-/// are at [`strada::voice::RATE`]; they are at [`sung_at`].
+/// Sing the speech in the file: one channel of 16 bits at `rate`, with others humming as loud as `hum`. The next
+/// five are what she feels and the five after them what is there, each -7 to 7 or -8 for not known, in the
+/// order of [`strada::resonance::AXES`]. Returns how many samples there are at [`strada::voice::RATE`]; they are
+/// at [`sung_at`]; its chords and what is heard in its three parts are [`said`] bytes at [`reasons_at`].
 #[unsafe(no_mangle)]
-pub extern "C" fn say(rate: u32, seed: u32, glad: f64, awake: f64, hum: f64) -> usize {
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn say(
+    rate: u32,
+    seed: u32,
+    hum: f64,
+    a: i32,
+    b: i32,
+    c: i32,
+    d: i32,
+    e: i32,
+    f: i32,
+    g: i32,
+    h: i32,
+    i: i32,
+    j: i32,
+) -> usize {
+    use strada::resonance::{NOBODY, Resonance64, Side};
+    use strada::voice::{Curve, Speech, at_rate};
     let bytes = FILE.take();
     let pcm: Vec<i16> = bytes.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b)).collect();
-    let mood = strada::impromptu::Mood { glad, awake };
-    SUNG.replace(strada::voice::sing_hummed(&pcm, rate, u64::from(seed), mood, hum).sound);
+    let speech = Speech::of(&at_rate(&pcm, rate));
+    let felt = Resonance64::new([f, g, h, i, j].map(|v| v as i8), [a, b, c, d, e].map(|v| v as i8), NOBODY);
+    let curve = Curve { hum: hum.clamp(0.0, 4.0), ..speech.felt(u64::from(seed), felt) };
+    let chords: Vec<&str> = curve.chords().iter().map(|c| c.name).collect();
+    let read = Side::ALL.map(|s| curve.read().side(s).map(|v| v.to_string()).join(" "));
+    TOLD.replace(format!("{}\n{}", chords.join(" "), read.join("\n")));
+    SUNG.replace(speech.sing(&curve).sound);
     SUNG.with_borrow(Vec::len)
+}
+
+/// Bytes there are to say about what [`say`] has sung.
+#[unsafe(no_mangle)]
+pub extern "C" fn said() -> usize {
+    TOLD.with_borrow(String::len)
+}
+
+/// What the piece on the stand says to who hears it: axis `a` of it as a whole, or -8.
+#[unsafe(no_mangle)]
+pub extern "C" fn heard(a: usize) -> i32 {
+    with(|h| h.director.band().map_or(-8, |b| i32::from(b.heard().whole().get(a).copied().unwrap_or(-8))))
 }
 
 /// Where [`say`] has put it.

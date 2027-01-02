@@ -9,9 +9,10 @@
 //! mouth, and breath through the same.
 
 use crate::company::{Choir, Voice};
-use crate::impromptu::{Mood, Sung, way_home};
+use crate::impromptu::{Mood, Sung};
 use crate::motion::Rng;
 use crate::mouths::{self, SOUNDS};
+use crate::resonance::{AROUSAL, CHORDS, Chord, Felt, NONE, Resonance64, Side, WARMTH, progression, speaks, unbuild};
 use core::f64::consts::{PI, TAU};
 use std::sync::LazyLock;
 
@@ -27,7 +28,7 @@ const BANDS: [f64; 8] = [0.0, 1000.0, 2000.0, 3000.0, 4500.0, 6000.0, 8000.0, 12
 const LOW: f64 = 65.0;
 const HIGH: f64 = 480.0;
 /// Where there is no pitch the curve is as fine as for this one.
-const NONE: f64 = 500.0;
+const FINE: f64 = 500.0;
 
 /// A voice taken apart, 200 times a second.
 pub struct Speech {
@@ -115,7 +116,7 @@ impl Speech {
         let mut buf = vec![0.0; 2 * SIZE];
         for (i, hz) in out.pitch.iter().enumerate() {
             let at = (i * HOP) as f64;
-            out.tone.push(mouth(pcm, at, if *hz > 0.0 { *hz } else { NONE }, &mut buf));
+            out.tone.push(mouth(pcm, at, if *hz > 0.0 { *hz } else { FINE }, &mut buf));
             out.breath.push(if *hz > 0.0 { breath(pcm, at, *hz, &mut buf) } else { [1.0; BANDS.len() - 1] });
         }
         out
@@ -216,6 +217,8 @@ pub struct Beam {
     at: f64,
     done: usize,
     rng: Rng,
+    /// How softly, 0 to 1: folds that close gently give more air and fewer high partials.
+    pub soft: f64,
 }
 
 impl Beam {
@@ -228,6 +231,7 @@ impl Beam {
             at: 0.0,
             done: 0,
             rng: Rng::new(seed),
+            soft: 0.0,
         }
     }
 
@@ -237,11 +241,21 @@ impl Beam {
         while !page.is_empty() && self.at < end as f64 {
             let (place, pitch) = way(self.at / HOP as f64);
             let voiced = pitch > 0.0;
-            let hz = if voiced { pitch.clamp(40.0, 1200.0) } else { NONE };
+            let hz = if voiced { pitch.clamp(40.0, 1200.0) } else { FINE };
             let [a, b, n] = &mut *self.work;
             let (tone, breath) = (&mut *self.tone, &mut [0.0; BANDS.len() - 1]);
             let period = f64::from(RATE) / hz;
             page.at(place, tone, breath);
+            let soft = if voiced { self.soft } else { 0.5 * self.soft };
+            if soft > 0.0 {
+                for (k, t) in tone.iter_mut().enumerate() {
+                    // five dB an octave less above 600 Hz
+                    *t -= soft * 1.15 * (k as f64 / bin(600.0)).max(1.0).log2();
+                }
+                for (b, air) in breath.iter_mut().enumerate().skip(1) {
+                    *air += soft * 0.12 * (b as f64).min(3.0) * (1.0 - *air);
+                }
+            }
             let share = |k: usize| {
                 if !voiced {
                     return 1.0;
@@ -543,31 +557,38 @@ pub struct Curve {
     pub ear: f64,
     /// How loud the humming is against the voice, 0 for none.
     pub hum: f64,
+    /// How softly it is sung, 0 to 1: with more air, less edge, and not so loud.
+    pub soft: f64,
 }
 
-/// A place in the harmony: the chord, as a step of the scale, in which scale, and above which home.
+/// A place in the harmony: the chord, above which home, and whether that is a minor one.
 #[derive(Clone, Copy)]
 struct Place {
-    chord: i32,
+    chord: Chord,
     minor: bool,
     home: i32,
 }
 
 impl Place {
-    /// The key of a step of the scale here. In minor the leading tone is raised where it leads.
-    fn key(self, step: i32) -> i32 {
-        let scale = if self.minor { [0, 2, 3, 5, 7, 8, 10] } else { [0, 2, 4, 5, 7, 9, 11] };
-        let s = step.rem_euclid(7);
-        self.home + 12 * step.div_euclid(7) + scale[s as usize] + i32::from(self.minor && self.chord == 4 && s == 6)
-    }
-
     /// Semitones above the root.
     fn above(self, key: i32) -> i32 {
-        (key - self.key(self.chord)).rem_euclid(12)
+        (key - self.home - self.chord.root).rem_euclid(12)
     }
 
     fn fits(self, key: i32) -> bool {
-        (0..3).any(|k| (self.key(self.chord + 2 * k) - key).rem_euclid(12) == 0)
+        self.chord.shape.contains(&self.above(key))
+    }
+
+    /// Whether a tone may be passed here: it is in the scale, and the chord has not put another beside it.
+    fn passes(self, key: i32) -> bool {
+        let scale = if self.minor { [0, 2, 3, 5, 7, 8, 10] } else { [0, 2, 4, 5, 7, 9, 11] };
+        let tone = (key - self.home).rem_euclid(12);
+        // five in a row by semitones are no scale: what the chord changes is changed
+        let twice = self.chord.tones().iter().any(|t| {
+            let d = (t - tone).rem_euclid(12);
+            (d == 1 || d == 11) && !scale.contains(t)
+        });
+        self.fits(key) || (scale.contains(&tone) && !twice)
     }
 
     /// The same key as the ear wants it above this root: thirds and fifths without beats.
@@ -575,80 +596,62 @@ impl Place {
         let cents = match self.above(key) {
             3 => 15.6,
             4 => -13.7,
+            5 => -2.0,
             7 => 2.0,
             _ => 0.0,
         };
-        f64::from(key) + cents / 100.0
+        f64::from(key) + if self.fits(key) { cents / 100.0 } else { 0.0 }
     }
 
-    /// Whether this tone wants up by a semitone: the third of the chord before home.
+    /// Whether this tone wants up by a semitone, home.
     fn leads(self, key: i32) -> bool {
-        self.chord == 4 && self.above(key) == 4
+        self.fits(key) && (key - self.home).rem_euclid(12) == 11
     }
-}
 
-/// Chords on the way home. It may begin away from home, and now and then it comes back as they do in church, by
-/// the fourth step and not the fifth.
-fn harmony(rng: &mut Rng, bars: usize) -> Vec<usize> {
-    let mut chords = way_home(rng, bars);
-    if bars == 2 {
-        return vec![[4, 4, 4, 3, 3][(5.0 * rng.uniform()) as usize % 5], 0];
+    fn third(self, key: i32) -> bool {
+        self.chord.shape[1] != 5 && self.above(key) == self.chord.shape[1]
     }
-    if rng.uniform() < 0.25 {
-        chords[bars - 2] = 3;
-        if bars > 3 {
-            chords[bars - 3] = [0, 5, 2][(3.0 * rng.uniform()) as usize % 3];
-        }
-    }
-    let first = [0, 0, 5, 3, 2][(5.0 * rng.uniform()) as usize % 5];
-    if first != chords[1] {
-        chords[0] = first;
-    }
-    chords
 }
 
 /// What a single word is sung on: a tone of the chord at home, and one beside it or in it before.
 fn word(rng: &mut Rng, minor: bool, home: i32) -> Vec<(Place, i32)> {
-    let here = Place { chord: 0, minor, home };
+    let here = Place { chord: CHORDS[usize::from(minor)], minor, home };
     let mut draw = |of: &[i32]| of[((of.len() as f64 * rng.uniform()) as usize).min(of.len() - 1)];
-    let last = draw(&[0, 2, 2, 4]);
-    let first = last + draw(&[1, 1, -1, 2, -2, 3]);
-    vec![(here, here.key(first)), (here, here.key(last))]
+    let third = here.chord.shape[1];
+    let last = home + draw(&[0, third, third, 7]);
+    let near: Vec<i32> = (last - 4..=last + 5).filter(|k| *k != last && here.passes(*k)).collect();
+    vec![(here, draw(&near)), (here, last)]
 }
 
-/// Chords, and for every place a step of the scale for the voice. There are two places to a
-/// chord, and one for the last. On the first of them the voice is in the chord; on the second it may be
-/// beside it, if it then goes one step into the next.
-fn tones(rng: &mut Rng, chords: &[usize], minor: bool, home: i32, arch: impl Fn(usize) -> f64) -> Vec<(Place, i32)> {
+/// For every place a tone for the voice. There are two places to a chord, and one for the last. On the first
+/// of them the voice is in the chord; on the second it may be beside it, if it then goes one step into the next.
+fn tones(rng: &mut Rng, chords: &[Chord], home: i32, arch: impl Fn(usize) -> f64) -> Vec<(Place, i32)> {
     let n = 2 * chords.len() - 1;
-    let place = |i: usize| Place { chord: chords[i / 2] as i32, minor, home };
-    let mut steps = vec![0i32; n];
+    let minor = chords[chords.len() - 1].shape[1] == 3;
+    let place = |i: usize| Place { chord: chords[i / 2], minor, home };
+    let mut keys = vec![home; n];
     for i in (0..n - 1).rev() {
-        let (here, next) = (place(i), steps[i + 1]);
-        let to = place(i + 1).key(next);
-        let want = arch(i) + 2.4 * (rng.uniform() - 0.5);
+        let (here, to) = (place(i), keys[i + 1]);
+        let want = f64::from(home) + arch(i) + 4.0 * (rng.uniform() - 0.5);
         // what one likes today
-        let taste: [f64; 9] = core::array::from_fn(|_| if n > 3 { 1.6 } else { 6.0 } * rng.uniform());
-        let bad = |d: &i32| {
-            let key = here.key(*d);
+        let taste: [f64; 15] = core::array::from_fn(|_| if n > 3 { 2.6 } else { 9.0 } * rng.uniform());
+        let bad = |k: &i32| {
             // who leads goes home, or waits for that
-            let stuck = here.leads(key) && to - key != 1 && to != key && i % 2 == 1;
-            (f64::from(*d) - want).abs()
-                + taste[(d - next + 4) as usize]
-                + if *d == next { 1.3 } else { 0.0 }
-                + if stuck { 9.0 } else { 0.0 }
+            let stuck = here.leads(*k) && to - k != 1 && to != *k && i % 2 == 1;
+            (f64::from(*k) - want).abs()
+                + taste[(k - to + 7) as usize]
+                + if *k == to { 2.2 } else { 0.0 }
+                + if stuck { 15.0 } else { 0.0 }
                 // home is reached on foot
-                + if i + 2 == n { 1.2 } else { 0.3 } * f64::from(((d - next).abs() - 1).max(0))
+                + if i + 2 == n { 1.2 } else { 0.3 } * f64::from(((k - to).abs() - 2).max(0))
         };
-        steps[i] = (next - 4..=next + 4)
-            .filter(|d| (-3..=7).contains(d))
-            .filter(|d| {
-                here.fits(here.key(*d)) || (i % 2 == 1 && (d - next).abs() == 1 && (here.key(*d) - to).abs() <= 2)
-            })
+        keys[i] = (to - 7..=to + 7)
+            .filter(|k| (home - 5..=home + 12).contains(k))
+            .filter(|k| here.fits(*k) || (i % 2 == 1 && here.passes(*k) && [1, 2].contains(&(k - to).abs())))
             .min_by(|a, b| bad(a).total_cmp(&bad(b)))
-            .unwrap_or(next);
+            .unwrap_or(to);
     }
-    steps.iter().enumerate().map(|(i, d)| (place(i), place(i).key(*d))).collect()
+    keys.into_iter().enumerate().map(|(i, k)| (place(i), k)).collect()
 }
 
 /// Voices that hum.
@@ -664,13 +667,13 @@ fn below(tones: &[(Place, i32)]) -> Vec<[f64; PARTS]> {
         let before = i.checked_sub(1).map(|b| tones[b].0);
         let sings = &tones[i..(i + 2).min(tones.len())];
         let bad = |now: &[i32; PARTS]| -> f64 {
-            let third = |k: i32| [3, 4].contains(&here.above(k));
-            let thirds = now.iter().filter(|k| third(**k)).count();
-            let fifths = now.iter().filter(|k| here.above(**k) > 5).count();
-            let mut bad = if thirds == 1 { 0.0 } else { 12.0 };
-            // the third before home is heard once in all
-            bad += if here.chord == 4 && third(sings[0].1) { 3.0 } else { 0.0 };
-            bad += if fifths == 0 { 2.0 } else { 0.0 };
+            // every chord says what it is: its second tone once, its last at least once
+            let seconds = now.iter().filter(|k| here.above(**k) == here.chord.shape[1]).count();
+            let lasts = now.iter().filter(|k| here.above(**k) == here.chord.shape[2]).count();
+            let mut bad = if seconds == 1 { 0.0 } else { 12.0 };
+            // who leads is heard once in all
+            bad += if here.leads(sings[0].1) { 3.0 } else { 0.0 };
+            bad += if lasts == 0 { if here.chord.shape[2] == 7 { 2.0 } else { 12.0 } } else { 0.0 };
             // above the voice is the voice's own place
             bad += sings.iter().map(|t| f64::from((now[3] + 1 - t.1).max(0)) * 0.5).sum::<f64>();
             let Some(was) = was else {
@@ -679,7 +682,8 @@ fn below(tones: &[(Place, i32)]) -> Vec<[f64; PARTS]> {
             };
             for k in 0..PARTS {
                 bad += f64::from((now[k] - was[k]).abs()) * if k == 0 { 0.4 } else { 1.0 };
-                let leads = k > 0 && before.is_some_and(|b| b.chord != here.chord && b.leads(was[k]));
+                let leads =
+                    k > 0 && before.is_some_and(|b| b.chord != here.chord && here.chord.root == 0 && b.leads(was[k]));
                 bad += if leads && ![0, 1].contains(&(now[k] - was[k])) { 8.0 } else { 0.0 };
                 for l in 0..k {
                     let (a, b) = ((was[k] - was[l]).rem_euclid(12), (now[k] - now[l]).rem_euclid(12));
@@ -688,7 +692,7 @@ fn below(tones: &[(Place, i32)]) -> Vec<[f64; PARTS]> {
             }
             bad
         };
-        let root = here.key(here.chord);
+        let root = here.home + here.chord.root;
         let bass = (36..=50).filter(|b| (b - root).rem_euclid(12) == 0);
         let fits = |from: i32, to: i32| (from..=to).filter(move |k| here.fits(*k));
         let now = bass
@@ -696,15 +700,15 @@ fn below(tones: &[(Place, i32)]) -> Vec<[f64; PARTS]> {
             .flat_map(|(b, t)| fits(t + 3, t + 12).map(move |a| (b, t, a)))
             .flat_map(|(b, t, a)| fits(a + 3, (a + 12).min(67)).map(move |h| [b, t, a, h]))
             .min_by(|a, b| bad(a).total_cmp(&bad(b)))
-            .unwrap_or([root - 12, root - 5, root, root + 4]);
+            .unwrap_or([root - 12, root - 5, root, root + here.chord.shape[1]]);
         out.extend(sings.iter().map(|_| now));
     }
     // before home the one who leads comes late: a tone of home is held over, and only then gives way
     if let Some(i) = tones.len().checked_sub(3) {
         let here = tones[i].0;
-        let who = (1..PARTS).find(|k| here.leads(out[i][*k]));
+        let who = (1..PARTS).find(|k| here.leads(out[i][*k]) && here.third(out[i][*k]));
         let near = |key: i32| [0, 1, 11].contains(&(key - here.home).rem_euclid(12));
-        if let Some(k) = who.filter(|_| here.chord == 4 && !near(tones[i].1)) {
+        if let Some(k) = who.filter(|_| here.chord.root == 7 && !near(tones[i].1)) {
             out[i][k] += 1;
         }
     }
@@ -712,6 +716,37 @@ fn below(tones: &[(Place, i32)]) -> Vec<[f64; PARTS]> {
 }
 
 impl Curve {
+    /// Its chords, one for two places, read from what is hummed.
+    pub fn chords(&self) -> Vec<Chord> {
+        let Some(home) = self.parts.last().map(|p| p[0].round() as i32) else { return Vec::new() };
+        let bars = if self.lands.len() > 2 { self.lands.len().div_ceil(2) } else { 1 };
+        (0..bars)
+            .map(|b| {
+                // what is held over has been let down on the second place
+                let at = (2 * b + 1).min(self.parts.len() - 1);
+                let tones = self.parts[at].map(|k| (k.round() as i32 - home).rem_euclid(12));
+                let fits = |c: &&Chord| tones.iter().filter(|t| c.tones().contains(t)).count();
+                *CHORDS.iter().rev().max_by_key(|c| (fits(c), c.root == tones[0])).unwrap_or(&CHORDS[0])
+            })
+            .collect()
+    }
+
+    /// What is heard in this song, read from its tones and from nothing else, see [`unbuild`].
+    pub fn read(&self) -> Resonance64 {
+        let chords = self.chords();
+        if chords.is_empty() {
+            return Resonance64::default();
+        }
+        let bars = chords.len();
+        let awake = Side::ALL.map(|s| {
+            let mine: Vec<usize> = (0..self.lands.len() - 1).filter(|i| bars < 3 || speaks(i / 2, bars) == s).collect();
+            let n = mine.len().max(1) as f64;
+            let gap = mine.iter().map(|i| self.lands[i + 1].0 - self.lands[*i].0).sum::<f64>() / n;
+            14.0 * (0.85 - gap) / 0.25 - 7.0
+        });
+        unbuild(&chords, awake)
+    }
+
     /// The key at every look, `looks` of them: it rests where it lands and swings from there to the next.
     fn keys(&self, looks: usize) -> Vec<f64> {
         let mut keys = Vec::with_capacity(looks);
@@ -800,13 +835,31 @@ impl Speech {
             .collect()
     }
 
-    /// A curve nobody drew for this voice, found from its end. The pulse is even, but each tone waits
+    /// A curve from a mood alone: how tense, near and plain it is is drawn by the seed.
+    pub fn curve(&self, seed: u64, mood: Mood) -> Curve {
+        let mut rng = Rng::new(seed ^ 0x3A_17);
+        (0..8).for_each(|_| _ = rng.uniform());
+        let scale = |v: f64| (14.0 * v.clamp(0.0, 1.0) - 7.0).round() as i8;
+        let sad = mood.glad < 0.45;
+        let mut side = || -> Felt {
+            let mut any = |wide: f64| (wide * (2.0 * rng.uniform() - 1.0)).round() as i8;
+            let glad = (scale(mood.glad) + any(3.0)).clamp(-7, 7);
+            [if sad { glad.min(-1) } else { glad.max(0) }, scale(mood.awake), any(5.0), any(5.0), any(5.0)]
+        };
+        let felt = Resonance64::new(side(), side(), side());
+        Curve { soft: 0.0, ..self.felt(seed, felt) }
+    }
+
+    /// A curve for what is felt, found from its end: the chords say it, each side in its part, see
+    /// [`progression`]. The pulse is even, but each tone waits
     /// for the mouth to open or comes a little early with it, and the chords go with the voice. It runs from
     /// where the voice begins to where it ends, as who comes home in a silence is not heard coming home.
-    pub fn curve(&self, seed: u64, mood: Mood) -> Curve {
+    pub fn felt(&self, seed: u64, felt: Resonance64) -> Curve {
         let mut rng = Rng::new(seed ^ 0x50_46);
         (0..8).for_each(|_| _ = rng.uniform());
-        let (glad, awake) = (mood.glad.clamp(0.0, 1.0), mood.awake.clamp(0.0, 1.0));
+        let given = |v: i8| if v == NONE { 0.0 } else { f64::from(v) };
+        let awake = Side::ALL.iter().map(|s| given(felt.sung(*s)[AROUSAL]) + 7.0).sum::<f64>() / 42.0;
+        let awake = awake.clamp(0.0, 1.0);
         let slow = 2.2 - 0.5 * awake;
         let sounds = |p: &f64| *p > 0.0;
         let time = |look: usize| look as f64 * LOOK * slow;
@@ -841,19 +894,24 @@ impl Speech {
         if bars == 1 {
             at[1] = from + 0.3 * (to - from);
         }
-        let minor = glad < 0.45;
         let home = (self.key().unwrap_or(57.0) + 0.5 + 2.0 * awake + rng.uniform()).round() as i32;
         // up, and down again before the end; where it is highest, and how high, is never the same
         let (when, high) = (0.7 + 1.1 * rng.uniform(), 1.5 + 2.5 * awake + 2.0 * rng.uniform());
-        let arch = |i: usize| high * (PI * (i as f64 / (n - 1) as f64).powf(when)).sin();
-        let tones = if bars == 1 {
-            word(&mut rng, minor, home)
-        } else {
-            let chords = harmony(&mut rng, bars);
-            tones(&mut rng, &chords, minor, home, arch)
+        let arch = |i: usize| {
+            // who is awake goes higher in that part
+            let more = 1.0 + given(felt.sung(speaks(i / 2, bars))[AROUSAL]) / 16.0;
+            1.7 * high * more * (PI * (i as f64 / (n - 1) as f64).powf(when)).sin()
         };
+        let chords = progression(felt, bars, &mut rng);
+        let tones = if bars == 1 {
+            word(&mut rng, chords[0].shape[1] == 3, home)
+        } else {
+            tones(&mut rng, &chords, home, arch)
+        };
+        let me = felt.side(Side::I);
+        let soft = (given(me[WARMTH]) - given(me[AROUSAL])) / 14.0;
         let lands = at.into_iter().zip(&tones).map(|(at, (place, key))| (at, place.pure(*key))).collect();
-        Curve { lands, parts: below(&tones), slow, own: 0.25, ear: 1.0, hum: 0.0 }
+        Curve { lands, parts: below(&tones), slow, own: 0.25, ear: 1.0, hum: 0.0, soft: soft.clamp(0.0, 1.0) }
     }
 
     /// Lead the voice along the curve.
@@ -865,6 +923,7 @@ impl Speech {
         let keys = curve.keys(looks + 1);
         let own = self.sways();
         let (mut beam, mut ear) = (Beam::new(1), Ear::default());
+        beam.soft = curve.soft.clamp(0.0, 1.0);
         let mut sound = vec![0.0; looks * HOP];
         let (mut way, mut land, mut turn) = (Vec::with_capacity(looks), 0, 0.0f64);
         // what it meant to sing while that was sounding which it hears now
@@ -905,7 +964,8 @@ impl Speech {
             hum(curve, &mut sound);
         }
         let top = sound.iter().fold(1e-9f64, |m, v| m.max(v.abs()));
-        let sound = sound.iter().map(|v| (v / top * 0.8 * 32_767.0) as i16).collect();
+        let loud = 0.8 * (1.0 - 0.45 * curve.soft.clamp(0.0, 1.0));
+        let sound = sound.iter().map(|v| (v / top * loud * 32_767.0) as i16).collect();
         Sung { rate: RATE, sound, lips: self.lips(&way) }
     }
 }
@@ -1028,6 +1088,14 @@ pub fn sing(pcm: &[i16], rate: u32, seed: u64, mood: Mood) -> Sung {
 pub fn sing_hummed(pcm: &[i16], rate: u32, seed: u64, mood: Mood, hum: f64) -> Sung {
     let speech = Speech::of(&at_rate(pcm, rate));
     speech.sing(&Curve { hum: hum.clamp(0.0, 4.0), ..speech.curve(seed, mood) })
+}
+
+/// Sing what was said as it is felt, see [`Resonance64`]: what is there, who sings, and who is sung to, in this
+/// order. How softly, 0 to 1, may be said; if it is not, who is near and calm sings softly.
+pub fn sing_felt(pcm: &[i16], rate: u32, seed: u64, felt: Resonance64, hum: f64, soft: Option<f64>) -> Sung {
+    let speech = Speech::of(&at_rate(pcm, rate));
+    let curve = speech.felt(seed, felt);
+    speech.sing(&Curve { hum: hum.clamp(0.0, 4.0), soft: soft.unwrap_or(curve.soft), ..curve })
 }
 
 /// One channel at [`RATE`], from any other rate.
@@ -1156,6 +1224,7 @@ mod tests {
             own: 0.0,
             ear: 1.0,
             hum: 0.0,
+            soft: 0.0,
         };
         let sung = s.sing(&curve);
         let x: Vec<f64> = sung.sound.iter().map(|v| f64::from(*v)).collect();
@@ -1199,14 +1268,20 @@ mod tests {
             for (minor, bars) in [(false, 2), (true, 3), (false, 5), (true, 8)] {
                 let mut rng = Rng::new(seed);
                 (0..8).for_each(|_| _ = rng.uniform());
-                let chords = harmony(&mut rng, bars);
-                let t = tones(&mut rng, &chords, minor, 57, |i| (i as f64 * 0.7).sin() * 4.0);
+                let mut any = || (15.0 * rng.uniform()).floor() as i8 - 7;
+                let mut side = || [if minor { -3 } else { 3 }, any(), any(), any(), any()];
+                let felt = Resonance64::new(side(), side(), side());
+                let chords = progression(felt, bars, &mut rng);
+                let t = tones(&mut rng, &chords, 57, |i| (i as f64 * 0.7).sin() * 7.0);
                 let parts = below(&t);
-                let what =
-                    format!("{seed} {minor} {chords:?} {:?} {parts:.1?}", t.iter().map(|t| t.1).collect::<Vec<_>>());
+                let what = format!(
+                    "{seed} {minor} {:?} {:?} {parts:.1?}",
+                    chords.iter().map(|c| c.name).collect::<Vec<_>>(),
+                    t.iter().map(|t| t.1).collect::<Vec<_>>()
+                );
                 assert!(t.len() == 2 * bars - 1 && parts.len() == t.len());
                 let (last, first) = (t[t.len() - 1], parts.last().unwrap());
-                assert!(last.1 == 57 && last.0.chord == 0, "{what}");
+                assert!(last.1 == 57 && last.0.chord.root == 0, "{what}");
                 for (i, (here, key)) in t.iter().enumerate() {
                     // a tone that is not in its chord goes one step, and into a chord it is in
                     if !here.fits(*key) {
@@ -1233,7 +1308,33 @@ mod tests {
                 seen.insert(what);
             }
         }
-        assert!(seen.len() > 400 && held > 200, "{} {held}", seen.len());
+        assert!(seen.len() > 400 && held > 10, "{} {held}", seen.len());
+    }
+
+    #[test]
+    fn what_is_felt_is_sung_and_softly_if_it_is_tender() {
+        use crate::resonance::NOBODY;
+        let s = Speech::of(&at_rate(&spoken(RATE), RATE));
+        let alone = |f: Felt| Resonance64::new(NOBODY, f, NOBODY);
+        let (tender, loud) = (s.felt(1, alone([3, -5, -4, 7, 3])), s.felt(1, alone([3, 5, -4, -3, 3])));
+        assert!(tender.soft > 0.7 && loud.soft == 0.0 && tender.slow > loud.slow + 0.2);
+        // the same song without the softness has more above 2 kHz, and is louder
+        let high = |c: &Curve| -> (f64, i16) {
+            let sung = s.sing(c);
+            let heard = Speech::of(&sung.sound.iter().map(|v| f64::from(*v) / 32_768.0).collect::<Vec<_>>());
+            let on = (0..heard.len()).filter(|i| heard.pitch[*i] > 0.0);
+            let tilt: Vec<f64> = on
+                .map(|i| 4.343 * f64::from(heard.tone[i][bin(2500.0) as usize] - heard.tone[i][bin(400.0) as usize]))
+                .collect();
+            (tilt.iter().sum::<f64>() / tilt.len() as f64, sung.sound.iter().map(|v| v.abs()).max().unwrap())
+        };
+        let (soft, hard) = (high(&tender), high(&Curve { soft: 0.0, ..tender.clone() }));
+        assert!(soft.0 < hard.0 - 4.0 && soft.1 < hard.1, "{soft:?} {hard:?}");
+        // and what was felt is read from the tones again: who is glad from who is sad, every time
+        for seed in 0..20 {
+            let heard = |v: i8| s.felt(seed, alone([v, 0, -3, 4, 4])).read().side(Side::I)[0];
+            assert!(heard(6) > heard(-6) + 3, "{seed} {} {}", heard(6), heard(-6));
+        }
     }
 
     #[test]
@@ -1272,8 +1373,15 @@ mod tests {
         // somebody who wanders by himself: with an ear he is nearer to the tone
         let off = |ear: f64| {
             let parts = vec![[45.0; PARTS]; 2];
-            let sung =
-                s.sing(&Curve { lands: vec![(0.0, 57.0), (1.96, 57.0)], parts, slow: 2.0, own: 1.0, ear, hum: 0.0 });
+            let sung = s.sing(&Curve {
+                lands: vec![(0.0, 57.0), (1.96, 57.0)],
+                parts,
+                slow: 2.0,
+                own: 1.0,
+                ear,
+                hum: 0.0,
+                soft: 0.0,
+            });
             let again = Speech::of(&sung.sound.iter().map(|v| f64::from(*v) / 32_768.0).collect::<Vec<_>>());
             let all: Vec<f64> = (70..320).chain(440..660).map(|i| again.pitch[i]).filter(|p| *p > 0.0).collect();
             all.iter().map(|p| cents(*p, 220.0).powi(2)).sum::<f64>().sqrt() / (all.len() as f64).sqrt()

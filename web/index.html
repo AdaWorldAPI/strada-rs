@@ -58,6 +58,8 @@ h1 { margin: 0; font-size: clamp(54px, 11vw, 150px); line-height: .9; letter-spa
 #bandBar .fader span { min-width: 4em; }
 .player select { min-height: 36px; padding: 4px 6px; font-size: 14px; }
 #saying .grow { flex: 1 1 260px; }
+#sayRead { flex: 1 1 100%; margin: 0; min-height: 1.45em; }
+#saying .check { display: flex; align-items: center; gap: 8px; min-height: 44px; }
 #saying label.button { display: inline-flex; align-items: center; min-height: 44px; padding: 0 18px; border: 1px solid var(--line); cursor: pointer; }
 #lead .grow { flex: 1 1 220px; display: grid; gap: 4px; }
 .ways { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -224,9 +226,10 @@ option { background: var(--night); }
           <label class="button">A recording<input type="file" id="sayFile" accept="audio/*" hidden></label>
           <button type="button" id="sayAgain" hidden>Another melody</button>
           <span id="saySays" role="status"></span></div>
-        <div class="grow"><label class="fader"><span>Sad to glad</span> <input type="range" id="sayGlad" min="0" max="100" value="30"></label>
-          <label class="fader"><span>Calm to awake</span> <input type="range" id="sayAwake" min="0" max="100" value="40"></label>
-          <label class="fader"><span>Others hum</span> <input type="range" id="sayHum" min="0" max="100" value="50"></label></div>
+        <div class="grow"><strong>What she feels</strong><div id="feels"></div>
+          <label class="fader"><span>Others hum</span> <input type="range" id="sayHum" min="0" max="100" value="50"></label>
+          <label class="check"><input type="checkbox" id="sayHeard"> She has heard the piece on the stand</label></div>
+        <p id="sayRead" role="status"></p>
       </div>
       <div class="row" id="lead" hidden>
         <canvas id="lips" tabindex="0" role="img" aria-label="The choir's mouth. Drag up and down to open it, left for oo, right for ee."></canvas>

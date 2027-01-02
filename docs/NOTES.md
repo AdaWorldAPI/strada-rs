@@ -850,6 +850,23 @@ hardly a choice: of 200 numbers a question got 7 songs, one of them 134 times, a
 Ada session noticed). Now it may begin away from home, come back by the fourth step, and likes another way each time: 74
 songs for the question, about 30 for a word or a short sentence, the commonest 26 times at most.
 
+**What is felt, as a progression, and back.** Until here a melody came from a number and a mood. `resonance.rs` has a word of 64
+bits with the three sides of lance-graph's `ResonanceDto`, It, I and Thou, five axes each (those both spaces of qualia
+share), -7 to 7 and a place for "not known". A song goes from what is there through who sings to who is sung to, and each
+side chooses the chords of its part. Twenty chords are measured by what they are made of: how bright their tones lie on
+the circle of fifths and whether the third is major, how many want to go home and how near they are to it, on which side of home
+the root is, how plainly the chord says what it is. No chord was given a mood by hand, but the weights were. Glad and near gives
+I IV, sad and near i iv, torn vii° iii.
+
+The same table read backwards says what one would have to feel to make these chords. In songs with seven chords the word that was
+put in is the nearest of eleven in 86 % (chance: 9), where the three sides feel different things; in a song of
+three chords in 60 %. Rank correlation in songs as they are sung, from their tones alone: 0.6 to 0.8 for valence, tension, warmth
+and clarity; arousal 0.15 to 0.85, as there is one pace for the whole song. That the table agrees with itself says nothing about
+what listeners feel. Pieces it never saw: Beethoven's Fifth goes from valence -2 over 1 to 4, the Toccata in D minor -2, -1, 0, the second
+Brandenburg 3, 2, 1, Tallis is the calmest. What is heard is called heard, and not felt.
+
+Who is near and calm sings softly: more air, 5 dB an octave less above 600 Hz, slower, not so loud.
+
 **A human as a tube: tried, not in use.** 44 slices of an airway measured by MRI (Story 2008, one man, five vowels)
 over two masses that air sets swinging (after Steinecke and Herzel 1995). For i, e and a the first resonance is
 within 110 Hz of his own voice and the second within 230 Hz; "u" is far off. Tension alone gives 86 to 215 Hz. No consonants,

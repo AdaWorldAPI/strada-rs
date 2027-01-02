@@ -1,12 +1,33 @@
 // Somebody says something, and it is sung. Nothing of it leaves the page or is kept.
+
+// what can be felt, from one end to the other, in the order of `resonance::AXES`
+const FEEL = [
+  ["sad", "glad"],
+  ["calm", "awake"],
+  ["settled", "torn"],
+  ["distant", "near"],
+  ["lost", "clear"],
+];
+const big = (w) => w[0].toUpperCase() + w.slice(1);
+// a feeling in words: what stands out of it
+const felt = (f) => {
+  const out = f
+    .map((v, a) => [v, a])
+    .filter(([v]) => v !== -8 && Math.abs(v) > 1)
+    .sort((a, b) => Math.abs(b[0]) - Math.abs(a[0]))
+    .slice(0, 3)
+    .map(([v, a]) => (Math.abs(v) > 4 ? "very " : "") + FEEL[a][+(v > 0)]);
+  return out.join(", ") || "even";
+};
 const sayMain = () => {
-  onmessage = ({ data: { binary, pcm, rate, song, glad, awake, hum } }) => {
+  onmessage = ({ data: { binary, pcm, rate, song, hum, i, it } }) => {
     const w = new WebAssembly.Instance(new WebAssembly.Module(binary)).exports;
     const at = w.midi_room(pcm.byteLength);
     new Uint8Array(w.memory.buffer, at, pcm.byteLength).set(new Uint8Array(pcm.buffer));
-    const n = w.say(rate, song, glad, awake, hum);
+    const n = w.say(rate, song, hum, ...i, ...it);
     const out = Float32Array.from(new Int16Array(w.memory.buffer, w.sung_at(), n), (v) => v / 32768);
-    postMessage(out, [out.buffer]);
+    const told = new TextDecoder().decode(new Uint8Array(w.memory.buffer, w.reasons_at(), w.said()));
+    postMessage({ out, told }, [out.buffer]);
   };
 };
 
@@ -14,6 +35,7 @@ class Say {
   LONGEST = 12;
   constructor(sound) {
     this.sound = sound;
+    $("feels").innerHTML = FEEL.map(([a, b], i) => `<label class="fader"><span>${big(a)} to ${b}</span> <input type="range" data-felt="${i}" min="-7" max="7" value="${[-1, -2, -1, 4, 3][i]}"></label>`).join("");
     $("say").onclick = () => (this.recorder ? this.recorder.stop() : this.listen());
     $("sayFile").onchange = async (e) => {
       const file = e.target.files[0];
@@ -81,12 +103,16 @@ class Say {
     const ask = (song) => new Promise((done, no) => {
       this.worker.onmessage = (e) => done(e.data);
       this.worker.onerror = no;
-      this.worker.postMessage({ binary: this.sound.binary, pcm: this.said.pcm.slice(), rate: this.said.rate, song, glad: number("sayGlad") / 100, awake: number("sayAwake") / 100, hum: number("sayHum") / 50 });
+      this.worker.postMessage({ binary: this.sound.binary, pcm: this.said.pcm.slice(), rate: this.said.rate, song, i, it, hum: number("sayHum") / 50 });
     }).catch(() => null);
     // a short sentence has few songs, and the last one again is not another one
-    let sung = null;
+    let sung = null,
+      told = "";
+    const i = [...document.querySelectorAll("[data-felt]")].map((e) => +e.value);
+    // what is there: the piece that is on the stand, if she has heard it
+    const it = i.map((_, a) => ($("sayHeard").checked && band ? band.w.heard(a) : -8));
     for (let tries = 0; tries < 6; tries++) {
-      sung = await ask(given ?? 1 + Math.floor(Math.random() * 1e6));
+      ({ out: sung, told } = (await ask(given ?? 1 + Math.floor(Math.random() * 1e6))) ?? { out: null, told: "" });
       if (given || !sung || sung.length !== this.sung?.length || sung.some((v, i) => v !== this.sung[i])) break;
     }
     if (!sung?.length) {
@@ -104,6 +130,12 @@ class Say {
     this.hush(true);
     source.start();
     this.tell("");
+    // the song taken apart again: what somebody hears in it who knows only its tones
+    const [chords, ...parts] = told.split("\n");
+    const three = parts.map((p) => felt(p.split(" ").map(Number)));
+    const same = new Set(three).size === 1 || chords.split(" ").length < 4;
+    this.read = parts.map((p) => p.split(" ").map(Number));
+    $("sayRead").textContent = `${chords.replaceAll(" ", " – ")}. Heard in it: ${same ? three[1] : three.join("; then ")}.${it[0] === -8 ? "" : ` She had heard: ${felt(it)}.`}`;
     show("sayAgain", true);
   }
 }
