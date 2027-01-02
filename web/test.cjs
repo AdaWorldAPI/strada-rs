@@ -120,9 +120,17 @@ const tests = {
       for (let i = 0; i < 4; i++) more.push((await saying.sing(), saying.sung.join()));
       $("sayHum").value = 0;
       const alone = await song(1);
-      return { long: a.length / 24000, same: a.join() === c.join(), other: more.every((m, i) => !i || m !== more[i - 1]), loud: Math.max(...a.map(Math.abs)), hums: a.length - alone.length, hushed: sound.out.gain.value, again: !$("sayAgain").hidden };
+      // what she feels decides the chords, and is read again from them
+      const feel = async (...v) => (v.forEach((v, i) => (document.querySelector(`[data-felt="${i}"]`).value = v)), await saying.sing(5), [$("sayRead").textContent, saying.read[1][0]]);
+      const [glad, sad] = [await feel(7, 0, -5, 5, 5), await feel(-7, 0, -4, 5, 0)];
+      // and the piece on the stand, if she has heard it
+      band.concert(5);
+      $("sayHeard").checked = true;
+      const [with_it] = await feel(-7, 0, -4, 5, 0);
+      return { long: a.length / 24000, same: a.join() === c.join(), other: more.every((m, i) => !i || m !== more[i - 1]), loud: Math.max(...a.map(Math.abs)), hums: a.length - alone.length, hushed: sound.out.gain.value, again: !$("sayAgain").hidden, glad, sad, with_it };
     });
     assert(r.long > 2.5 && r.long < 5 && r.hums > 5000 && r.same && r.other && r.loud > 0.5 && r.again, JSON.stringify(r));
+    assert(r.glad[1] > r.sad[1] && / – I\./.test(r.glad[0]) && / – i\./.test(r.sad[0]) && r.with_it.includes("She had heard") && !r.sad[0].includes("She had"), JSON.stringify(r));
     await page.waitForFunction(() => sound.out.gain.value < 0.05, null, { timeout: 20000 });
     await page.waitForFunction(() => !saying.source && sound.out.gain.value > 0.5, null, { timeout: 20000 });
     // without a microphone it says so

@@ -69,6 +69,11 @@ impl Chord {
         CHORDS[self.kind].1[1] == 3
     }
 
+    /// Whether its fifth is diminished.
+    pub fn dim(self) -> bool {
+        CHORDS[self.kind].1[2] == 6
+    }
+
     pub fn tritone(self) -> bool {
         matches!(self.name(), "7" | "dim" | "dim7" | "m7♭5")
     }

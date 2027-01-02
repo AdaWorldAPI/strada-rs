@@ -671,6 +671,11 @@ impl Band {
         Score { page: self.page.clone(), steps: self.span[1], split: self.split, tempo: self.tempo[0] }
     }
 
+    /// What the piece on the stand says to who hears it, see [`crate::resonance::heard`].
+    pub fn heard(&self) -> crate::resonance::Resonance64 {
+        crate::resonance::heard(&self.score())
+    }
+
     /// What there is to say about the piece, see [`insight::told`].
     pub fn told(&self) -> String {
         insight::told(&crate::reason::think(&self.score()), &insight::known(self.piece))

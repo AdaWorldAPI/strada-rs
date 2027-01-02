@@ -41,6 +41,7 @@ pub mod qualia;
 pub mod reader;
 pub mod reason;
 pub mod recall;
+pub mod resonance;
 pub mod room;
 pub mod score;
 pub mod sid;
